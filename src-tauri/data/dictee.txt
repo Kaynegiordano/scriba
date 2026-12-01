@@ -267,3 +267,16 @@ il a plu toute la journée | il a plu toute la journée
 je suis sur que c'est lui | je suis sûr que c'est lui
 ils ont tous réussi leur examen | ils ont tous réussi leur examen
 quelle heure il est ? | quelle heure il est ?
+# --- sixième série : espace tapée une lettre trop tôt ou trop tard (1.0.13)
+le smots sont difficiles | les mots sont difficiles
+c'est l etruc que je cherche | c'est le truc que je cherche
+j'ai perdu m aclé | j'ai perdu ma clé
+on va a ula plage | on va à la plage
+il fait d esdevoirs | il fait des devoirs
+je mange d ela soupe | je mange de la soupe
+c'est pour l emoment | c'est pour le moment
+dans l amaison | dans la maison
+lesm ots sont durs | les mots sont durs
+merci pour tout ce que vous avez fait | merci pour tout ce que vous avez fait
+il les a vus | il les a vus
+on se voit demain | on se voit demain

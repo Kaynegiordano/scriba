@@ -11,7 +11,9 @@ pub fn tape(phrase: &str) -> String {
     let mut typed: Vec<char> = Vec::new();
     for c in phrase.chars() {
         let term = matches!(c, ' ' | ',' | '.' | ';' | ':' | '!' | '?' | ')');
-        if term && typed.last().is_some_and(|x| x.is_alphabetic()) && (c == ' ' || typed.contains(&' ')) {
+        // (comme le clavier : la ponctuation après « mot » + espace décide aussi du dernier mot, « une voitture ? »)
+        let after_space = c != ' ' && typed.last() == Some(&' ') && typed.len() >= 2 && typed[typed.len() - 2].is_alphabetic();
+        if term && (typed.last().is_some_and(|x| x.is_alphabetic()) || after_space) && (c == ' ' || typed.contains(&' ')) {
             for f in auto_fixes(lex(), &typed, c, custom::FULL).into_iter().rev() {
                 typed.splice(f.start..f.end, f.replacement.chars());
             }
@@ -32,7 +34,6 @@ const FAUTES: &[(&str, &str)] = &[
     ("il y en a olein d'autres ", "il y en a plein d'autres "),
     ("il y en a plien ", "il y en a plein "),
     ("il mange une pome ", "il mange une pomme "),
-    ("elle est come ça ", "elle est comme ça "),
     ("ça ces trop bien", "ça c'est trop bien"),
     ("Paul corrgie le texte", "Paul corrige le texte"),
     // accords dans le groupe du nom
@@ -143,6 +144,8 @@ const FAUTES: &[(&str, &str)] = &[
 
 /// Phrases justes : rien ne doit bouger.
 const JUSTES: &[&str] = &[
+    // des mots anglais dans une phrase française : jamais corrigés
+    "elle est come ça", "c'est very nice", "il a fait un live hier", "le game est cool", "just do it", "on est good", "c'est trop fun", "need help", "thanks bro",
     "ils ont fait ça ces mecs",
     "donne-moi ça ces jouets sont à moi",
     "Le chat de ma grand-mère a la patte cassée. ",
@@ -493,6 +496,7 @@ fn corpus_phrases() {
     let mut wrongs: Vec<String> = Vec::new();
     let mut misses: Vec<String> = Vec::new();
     for line in include_str!("../data/phrases-test.txt").lines().take(max) {
+        let line = line.replace(['\u{a0}', '\u{202f}'], " ");
         let s: String = {
             let mut c = line.chars();
             c.next().map(|f| f.to_lowercase().chain(c).collect::<String>()).unwrap_or_default()
@@ -526,7 +530,7 @@ fn corpus_phrases() {
         n += 1;
         let got = tape(&typed);
         if got == clean { good += 1; by[k].0 += 1; }
-        else if got == typed { miss += 1; by[k].1 += 1; misses.push(format!("{m}→{w}")); if std::env::var("SCRIBA_DUMP").is_ok() && crate::lexicon::fold(&w) == m { println!("RATE-ACCENT {typed}"); } }
+        else if got == typed { miss += 1; by[k].1 += 1; misses.push(format!("{m}→{w}")); if std::env::var("SCRIBA_DUMP").is_ok() { println!("RATE {m}→{w} | {typed}"); } }
         else {
             wrong += 1; by[k].2 += 1;
             if wrongs.len() < 60 { wrongs.push(format!("{typed} -> {got}")); }
@@ -535,7 +539,7 @@ fn corpus_phrases() {
     for (k, (name, _)) in transforms.iter().enumerate() {
         println!("{name:<28} bien={:<5} ratés={:<5} mauvais={}", by[k].0, by[k].1, by[k].2);
     }
-    println!("\n   ratés   : {}", misses.iter().take(80).cloned().collect::<Vec<_>>().join(" · "));
+    println!("\n   ratés   : {}", misses.iter().take(if std::env::var("SCRIBA_DUMP").is_ok() { 1000 } else { 80 }).cloned().collect::<Vec<_>>().join(" · "));
     println!("\n   mauvais :\n      {}", wrongs.join("\n      "));
     println!("\nPHRASES justes abîmées {broken}/{seen}");
     println!("PHRASES corrigées {good}/{n} ({:.1} %), ratées {miss}, mal corrigées {wrong} ({:.1} %)", 100.0 * good as f64 / n as f64, 100.0 * wrong as f64 / n as f64);

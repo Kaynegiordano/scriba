@@ -629,13 +629,14 @@ fn cue_choice(lex: &Lexicon, toks: &[Token], i: usize) -> Option<&'static str> {
     Some(best)
 }
 
-/// Le mot `i` est-il du anglais ? Voisin d'un mot anglais (« need perfect »), ou mot anglais seul qui n'est pas
-/// la faute d'un mot français très courant (« come » : comme ; « thanks » : pas « tanks »).
-/// Un mot qui a une version accentuée en français (« the » : thé) ne compte que s'il est voisin d'un mot anglais.
+/// Le mot `i` est-il de l'anglais ? Un mot de la liste anglaise n'est jamais corrigé (« very », « game »,
+/// « live », « just »), même seul dans une phrase française. Deux exceptions seulement : un mot qui a une
+/// version accentuée en français (« the » : thé), sauf s'il est voisin d'un autre mot anglais, et une
+/// apostrophe oubliée juste après « je », « ne »… (« je men vais » : m'en).
 fn is_english(lex: &Lexicon, toks: &[Token], i: usize) -> bool {
     let lower = toks[i].lower.as_str();
-    // juste après « je », « ne », « se »… c'est du français (« je men vais » : m'en)
     if i > 0
+        && missing_apostrophe(lex, lower).is_some()
         && toks[i - 1].sent == toks[i].sent
         && matches!(
             toks[i - 1].lower.as_str(),
@@ -650,15 +651,53 @@ fn is_english(lex: &Lexicon, toks: &[Token], i: usize) -> bool {
     if (i > 0 && alien(i - 1)) || alien(i + 1) {
         return true;
     }
-    if !crate::english::is_word(lower) || lex.same_letters(lower).len() > 0 {
-        return false;
+    crate::english::is_word(lower) && lex.same_letters(lower).is_empty()
+}
+
+/// « le smots » -> (les, mots) ; « l etruc » -> (le, truc) ; « lesm ots » -> (les, mots). L'un des deux morceaux
+/// tapés n'existe pas, les deux mots obtenus sont courants et vont souvent ensemble ; aucun mot anglais.
+fn moved_space(lex: &Lexicon, a: &str, b: &str) -> Option<(String, String)> {
+    let known = |w: &str| lex.lookup(w).is_some() || custom::knows(w);
+    if (known(a) && known(b)) || english_only(lex, a) || english_only(lex, b) {
+        return None;
     }
-    let h = hint(lex, toks, i);
-    // la faute d'un mot français très courant, à une lettre près : on corrige (« come » -> « comme »)
-    !lex.confident(lower, &h).is_some_and(|w| {
-        lex.lookup(&w).is_some_and(|e| e.weight() >= 5.0)
-            && crate::lexicon::edit_distance(fold(&w).as_bytes(), fold(lower).as_bytes()) <= 1
-    })
+    if !a.chars().chain(b.chars()).all(|c| c.is_alphabetic()) {
+        return None;
+    }
+    let (ac, bc): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut cands: Vec<(String, String)> = Vec::new();
+    // (une lettre doublée par erreur n'est pas une espace mal placée : « vouss avez » est « vous avez »,
+    // « ttrouver » est « trouver »)
+    if bc.len() >= 3 && !known(b) && bc[0] != bc[1] {
+        cands.push((ac.iter().chain(&bc[..1]).collect(), bc[1..].iter().collect()));
+    }
+    if ac.len() >= 2 && bc.len() >= 2 && !known(a) && !(ac.len() >= 2 && ac[ac.len() - 1] == ac[ac.len() - 2]) {
+        cands.push((ac[..ac.len() - 1].iter().collect(), ac[ac.len() - 1..].iter().chain(&bc).collect()));
+    }
+    let mut best: Option<(String, String, u32)> = None;
+    for (x, y) in cands {
+        let (Some(ex), Some(ey)) = (lex.lookup(&x), lex.lookup(&y)) else { continue };
+        // deux mots courants, que l'on rencontre souvent l'un après l'autre
+        if ex.weight() < 3.0 || ey.weight() < 3.0 || y.chars().count() < 2 {
+            continue;
+        }
+        let Some((n, assoc)) = lex.ngrams().pair_words(&x, &y) else { continue };
+        if n < 5 || assoc < 0.0 {
+            continue;
+        }
+        if best.as_ref().is_some_and(|(_, _, m)| *m >= n) {
+            continue;
+        }
+        best = Some((x, y, n));
+    }
+    best.map(|(x, y, _)| (x, y))
+}
+
+/// Un mot anglais (de la liste, pas un mot français) : Grammalecte non plus ne doit pas y toucher, ni aux mots
+/// collés à lui (« le game est cool » : pas « la game »).
+fn english_only(lex: &Lexicon, w: &str) -> bool {
+    let w = w.to_lowercase();
+    crate::english::is_word(&w) && lex.lookup(&w).is_none()
 }
 
 /// La nature d'un mot voisin (voir `Cls`) : de quoi écarter un candidat qui ne peut pas s'y trouver.
@@ -1183,6 +1222,12 @@ pub fn check(lex: &Lexicon, chars: &[char]) -> Vec<Correction> {
         }
         let original: String = chars[e.start..e.end].iter().collect();
         let lower = original.to_lowercase();
+        // un mot anglais, ou un mot voisin d'un mot anglais : on laisse
+        let word_before: String = chars[..e.start].iter().rev().skip_while(|c| !c.is_alphabetic()).take_while(|c| c.is_alphabetic()).collect::<Vec<_>>().into_iter().rev().collect();
+        let word_after: String = chars[e.end..].iter().skip_while(|c| !c.is_alphabetic()).take_while(|c| c.is_alphabetic()).collect();
+        if original.split(|c: char| !c.is_alphabetic()).any(|w| english_only(lex, w)) || english_only(lex, &word_before) || english_only(lex, &word_after) {
+            continue;
+        }
         // « ils mange » : Grammalecte propose aussi « il mange » ; on corrige le verbe, jamais le sujet
         if matches!(lower.as_str(), "je" | "tu" | "il" | "elle" | "on" | "nous" | "vous" | "ils" | "elles") {
             continue;
@@ -1319,7 +1364,35 @@ fn check_rules(lex: &Lexicon, chars: &[char]) -> Vec<Correction> {
         toks[i].lower = word.to_lowercase();
     }
 
+    // 0 bis. l'espace tapée une lettre trop tôt ou trop tard (« le smots » : les mots, « l etruc » : le truc)
+    let mut moved: Vec<usize> = Vec::new();
+    for i in 1..toks.len() {
+        let (a, b) = (&toks[i - 1], &toks[i]);
+        if a.sent != b.sent || b.start != a.end + 1 || chars[a.end] != ' ' || !done(b) || moved.contains(&(i - 1)) {
+            continue;
+        }
+        if let Some((x, y)) = moved_space(lex, &a.lower, &b.lower) {
+            let replacement = match_case(&a.text, &format!("{x} {y}"));
+            let original: String = chars[a.start..b.end].iter().collect();
+            if !custom::ignored(&original, &replacement) {
+                out.push(Correction {
+                    start: a.start,
+                    end: b.end,
+                    original,
+                    replacement,
+                    reason: format!("L'espace n'est pas à sa place : « {x} {y} »."),
+                    kind: "orthographe",
+                    auto: true,
+                });
+                moved.extend([i - 1, i]);
+            }
+        }
+    }
+
     for i in 0..toks.len() {
+        if moved.contains(&i) {
+            continue;
+        }
         // un mot déjà corrigé est relu avec sa correction (« le chat à mangé » : « a », puis « mangé » reste)
         if let Some(c) = out.last() {
             if let Some(k) = toks[..i].iter().rposition(|x| x.start == c.start) {
@@ -2315,8 +2388,8 @@ pub fn auto_fixes(lex: &Lexicon, sentence: &[char], term: char, mode: u8) -> Vec
         return Vec::new();
     }
     let end = sentence.len();
-    // Entrée après « mot␠ » : le dernier mot attendait son voisin, qui ne viendra pas
-    let word_end = if matches!(term, '\r' | '\n') && sentence.last() == Some(&' ') { end - 1 } else { end };
+    // Entrée ou ponctuation après « mot␠ » (« une voitture ? ») : le dernier mot attendait son voisin, qui ne viendra pas
+    let word_end = if !matches!(term, ' ' | '\u{a0}') && sentence.last() == Some(&' ') { end - 1 } else { end };
     let word_len = sentence[..word_end].iter().rev().take_while(|c| c.is_alphabetic()).count();
     if word_len == 0 || word_len > 40 {
         return Vec::new();
