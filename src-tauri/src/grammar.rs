@@ -645,13 +645,23 @@ fn is_english(lex: &Lexicon, toks: &[Token], i: usize) -> bool {
     {
         return false;
     }
+    // (un prénom avec sa majuscule n'en fait pas partie : « Paul » est aussi dans le dictionnaire anglais)
     let alien = |j: usize| {
-        toks.get(j).is_some_and(|t| t.sent == toks[i].sent && lex.lookup(&t.lower).is_none() && crate::english::is_word(&t.lower))
+        toks.get(j).is_some_and(|t| t.sent == toks[i].sent && !t.text.starts_with(char::is_uppercase) && english_only(lex, &t.lower))
     };
     if (i > 0 && alien(i - 1)) || alien(i + 1) {
         return true;
     }
-    crate::english::is_word(lower) && lex.same_letters(lower).is_empty()
+    any_english(lex, lower) && lex.same_letters(lower).is_empty()
+}
+
+/// Un mot anglais : de la liste des mots courants (« very », « game », « live » : toujours), ou du grand
+/// dictionnaire anglais s'il ne ressemble pas de près à un mot français courant (« exercise » : exercice,
+/// « lesson » : leçon, « jaime » : j'aime restent des fautes d'élève ; « gameplay », « streamer » sont anglais).
+fn any_english(lex: &Lexicon, w: &str) -> bool {
+    crate::english::is_word(w)
+        // (quatre lettres au moins : les mots anglais très courts qui comptent sont dans la liste courante)
+        || (w.chars().count() >= 4 && crate::wordlist::english(w) && !lex.near_common(w) && missing_apostrophe(lex, w).is_none())
 }
 
 /// « le smots » -> (les, mots) ; « l etruc » -> (le, truc) ; « lesm ots » -> (les, mots). L'un des deux morceaux
@@ -697,7 +707,7 @@ fn moved_space(lex: &Lexicon, a: &str, b: &str) -> Option<(String, String)> {
 /// collés à lui (« le game est cool » : pas « la game »).
 fn english_only(lex: &Lexicon, w: &str) -> bool {
     let w = w.to_lowercase();
-    crate::english::is_word(&w) && lex.lookup(&w).is_none()
+    any_english(lex, &w) && lex.lookup(&w).is_none() && lex.same_letters(&w).is_empty()
 }
 
 /// La nature d'un mot voisin (voir `Cls`) : de quoi écarter un candidat qui ne peut pas s'y trouver.
@@ -1064,6 +1074,10 @@ fn det_for_noun(lex: &Lexicon, toks: &[Token], i: usize) -> Option<(&'static str
     }
     let n = toks.get(k).filter(|n| n.clause == toks[i].clause)?;
     if toks.get(k + 1).is_some_and(|x| x.hyph) {
+        return None;
+    }
+    // « la game », « le live » : devant un mot anglais, on laisse le déterminant choisi par l'élève
+    if crate::english::is_word(&n.lower) || crate::wordlist::english(&n.lower) && lex.lookup(&n.lower).is_some_and(|e| e.weight() < 3.0) {
         return None;
     }
     let noun = lex.lookup(&n.lower)?;
@@ -1439,6 +1453,9 @@ fn check_rules(lex: &Lexicon, chars: &[char]) -> Vec<Correction> {
             if is_english(lex, toks, i) || (pending && crate::english::is_word(lower)) {
                 continue;
             }
+            // un mot français juste mais rare (« relookâmes », « multipolaire ») : ce n'est pas une faute
+            // (sauf tout près d'un mot courant : « envi » existe, mais c'est « envie » que l'élève veut)
+            let rare = crate::wordlist::french_rare(lower) && !lex.near_common(lower);
             let capital = t.text.chars().next().is_some_and(|c| c.is_uppercase());
             if capital && !first_of_sentence {
                 continue; // nom propre
@@ -1475,6 +1492,13 @@ fn check_rules(lex: &Lexicon, chars: &[char]) -> Vec<Correction> {
                     "orthographe",
                     true,
                 );
+            } else if rare {
+                // rien à corriger tout seul ; tout au plus une proposition, si un mot très courant est à une lettre
+                if let Some(w) = lex.confident(lower, &h).filter(|w| {
+                    lex.lookup(w).is_some_and(|e| e.weight() >= 5.0) && crate::lexicon::edit_distance(fold(w).as_bytes(), fold(lower).as_bytes()) <= 1
+                }) {
+                    fix(w.clone(), format!("« {lower} » existe, mais c'est un mot rare. Tu voulais écrire « {w} » ?"), "orthographe", false);
+                }
             } else if let Some(sure) = lex.confident(lower, &h).filter(|w| !common_noun(w)).filter(|w| !capital || lower.chars().count() >= 7 || same_sound(lower, w)) {
                 // en tête de proposition, un nom commun remplacerait peut-être un prénom : on attend le mot
                 // suivant pour le corriger tout seul (« mezon de campagne » oui, « paul a faim » non)
@@ -1491,7 +1515,12 @@ fn check_rules(lex: &Lexicon, chars: &[char]) -> Vec<Correction> {
                     && next.is_none()
                     && lex.lookup(&sure).is_some_and(|e| e.top_tag() == "NOM")
                     && same_sound(lower, &sure);
-                fix(sure.clone(), format!("Mot inconnu. Tu voulais écrire « {sure} » ?"), "orthographe", !wait && !pending);
+                // un mot nettement plus court que ce qui a été tapé, à deux lettres ou plus de distance, est le plus
+                // souvent un autre mot (« gentilless » n'est pas « gentille », « cassett » pas « casse ») : mesuré sur
+                // 1 700 fautes, c'est là que se trouvent les corrections inventées. On propose, sans corriger seul.
+                let (ft, fs) = (fold(lower), fold(&sure));
+                let invented = fs.len() < ft.len() && crate::lexicon::edit_distance(ft.as_bytes(), fs.as_bytes()) >= 2;
+                fix(sure.clone(), format!("Mot inconnu. Tu voulais écrire « {sure} » ?"), "orthographe", !wait && !pending && !invented);
             } else if let Some(w) = lex.short_typo(lower, &h).filter(|_| !capital) {
                 // « avc », « dns », « ele » : un mot très courant, une lettre oubliée ; on attend toujours le voisin
                 fix(w.clone(), format!("Une lettre oubliée ? « {w} »."), "orthographe", !pending && next.is_some());

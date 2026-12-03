@@ -24,3 +24,11 @@ Regénérer les données : `npm run index`, `npm run conj`, `npm run bigrams` (a
 ## Grammalecte
 
 Correction grammaticale de toute la phrase : Grammalecte 2.3.0 (https://grammalecte.net), licence GPL 3. Il n'est pas inclus dans Scriba.exe : Scriba le télécharge au premier lancement depuis grammalecte.net (empreinte SHA-256 vérifiée) et le fait tourner avec Python.
+
+## Grandes listes de mots (1.0.14)
+
+- `src-tauri/data/francais-rare.txt` : formes françaises tirées du dictionnaire de Grammalecte
+  (Dicollecte, licence MPL 2.0), absentes de Lexique 3.
+- `src-tauri/data/anglais.txt` : mots anglais tirés du dictionnaire orthographique de Vim
+  (`en.utf-8.spl`, d'après les listes libres d'OpenOffice / SCOWL), extraits par
+  `tools/anglais-depuis-vim.py`.

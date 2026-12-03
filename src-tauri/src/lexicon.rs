@@ -857,6 +857,29 @@ impl Lexicon {
         Some(best.0.word.clone())
     }
 
+    /// `word` (inconnu du dictionnaire principal) est tout près d'un mot français courant : même prononciation,
+    /// ou une faute de frappe très probable (lettres inversées, lettre doublée, touche voisine, lettre finale
+    /// muette). De quoi dire qu'un mot rare ou anglais est plus sûrement une faute (« envi », « exercise »).
+    pub fn near_common(&self, word: &str) -> bool {
+        let w = word.to_lowercase();
+        if self.sound_alikes(&w).iter().any(|e| e.weight >= 4.0) {
+            return true;
+        }
+        let f = fold(&w);
+        let fb = f.as_bytes();
+        if fb.len() < 3 {
+            return false;
+        }
+        self.by_ortho.iter().any(|(k, i)| {
+            let e = &self.entries[*i as usize];
+            e.weight >= 4.0
+                && k.len().abs_diff(fb.len()) <= 1
+                && (typo_cost(k.as_bytes(), fb).is_some_and(|c| c <= 0.9 || fb.len() >= 7)
+                    || silent_end(k, &f)
+                    || k.strip_suffix('e') == Some(f.as_str()))
+        })
+    }
+
     /// Les mots qui se prononcent comme s'écrit `typed`, lu à la façon d'un élève (« pence » : pense, panse ;
     /// le dictionnaire, lui, le prononce à l'anglaise), du plus courant au moins courant.
     pub fn sound_alikes(&self, typed: &str) -> Vec<&Entry> {

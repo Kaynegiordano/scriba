@@ -18,6 +18,7 @@ mod net;
 mod phonetics;
 mod pictos;
 mod uia;
+mod wordlist;
 mod updater;
 
 use std::sync::atomic::Ordering;

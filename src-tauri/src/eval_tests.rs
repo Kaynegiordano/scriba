@@ -145,6 +145,9 @@ const FAUTES: &[(&str, &str)] = &[
 /// Phrases justes : rien ne doit bouger.
 const JUSTES: &[&str] = &[
     // des mots anglais dans une phrase française : jamais corrigés
+    "le streamer a un bon gameplay ce soir", "mon keyboard est cassé depuis hier", "j'ai lose la game hier soir", "on a win le match hier", "j'ai spawn dans la map", "tu peux follow ma chaîne",
+    // des mots français rares mais justes
+    "ils relookèrent toute la pièce hier", "c'est un monde multipolaire et compliqué", "nous chouchoutâmes le chat tout le soir",
     "elle est come ça", "c'est very nice", "il a fait un live hier", "le game est cool", "just do it", "on est good", "c'est trop fun", "need help", "thanks bro",
     "ils ont fait ça ces mecs",
     "donne-moi ça ces jouets sont à moi",
@@ -529,6 +532,20 @@ fn corpus_phrases() {
         let typed: String = chars[..st].iter().collect::<String>() + &m + &chars[en..].iter().collect::<String>();
         n += 1;
         let got = tape(&typed);
+        if std::env::var("SCRIBA_DUMP").is_ok() && got != typed {
+            // ce que Scriba a mis à la place du mot fautif : de quoi étudier les mauvaises corrections
+            let words = |t: &str| t.split(|c: char| !c.is_alphabetic()).filter(|x| !x.is_empty()).map(str::to_string).collect::<Vec<_>>();
+            let (a, b) = (words(&typed), words(&got));
+            if a.len() == b.len() {
+                if let Some(i) = a.iter().position(|x| *x == m) {
+                    let g = &b[i];
+                    let fold = |x: &str| crate::lexicon::fold(x);
+                    let ed = crate::lexicon::edit_distance(fold(&m).as_bytes(), fold(g).as_bytes());
+                    let key = |x: &str| crate::phonetics::key(&crate::phonetics::phonemes(x, true));
+                    println!("FEAT {} ed={ed} son={} len={} {m} -> {g} (voulu {w})", if got == clean { "BON" } else { "MAUVAIS" }, u8::from(key(&m) == key(g)), m.chars().count());
+                }
+            }
+        }
         if got == clean { good += 1; by[k].0 += 1; }
         else if got == typed { miss += 1; by[k].1 += 1; misses.push(format!("{m}→{w}")); if std::env::var("SCRIBA_DUMP").is_ok() { println!("RATE {m}→{w} | {typed}"); } }
         else {
@@ -600,7 +617,7 @@ fn nouvelles_phrases() {
         ("hier je suis aller au cinema avec mes amis ", "hier je suis allé au cinéma avec mes amis "),
         ("mon frere et ma soeur sont partie en vacance ", "mon frère et ma sœur sont partis en vacances "),
         ("il fait tres beau aujourdhui ", "il fait très beau aujourd'hui "),
-        ("jai pas compri la lesson ", "j'ai pas compris la leçon "),
+        ("jai pas compri la lesson ", "j'ai pas compris la lesson "), // « lesson » est un mot anglais : jamais corrigé
         ("les professeur nous on donner beaucoup de devoir ", "les professeurs nous ont donné beaucoup de devoirs "),
         ("je voudrait un nouveau telephone ", "je voudrais un nouveau téléphone "),
         ("elle a perdu ses clef hier soir ", "elle a perdu ses clés hier soir "),
