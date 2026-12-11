@@ -32,11 +32,11 @@ const DEFAULTS: Prefs = {
 };
 
 const FONTS = ["OpenDyslexic", "Verdana", "Arial", "Segoe UI", "Comic Sans MS", "Century Gothic", "Tahoma"];
-const THEMES: [Prefs["theme"], string][] = [
-  ["blanc", "Blanc"],
-  ["creme", "Crème"],
-  ["gris", "Gris"],
-  ["sombre", "Sombre"],
+const THEMES: [Prefs["theme"], string, string][] = [
+  ["blanc", "Blanc", "#ffffff"],
+  ["creme", "Crème", "#fbf6e9"],
+  ["gris", "Gris", "#e9ebee"],
+  ["sombre", "Sombre", "#171b23"],
 ];
 const PREFS_KEY = "scriba.reader";
 
@@ -190,16 +190,19 @@ export default function Reader() {
         <div className="tools">
           {playing ? (
             <button className="primary" onClick={stop} title="Arrêter (Espace)">
-              ■ Arrêter
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2" /></svg>
+              Arrêter
             </button>
           ) : (
             <button className="primary" onClick={() => play()} disabled={!pieces.length} title="Lire à voix haute (Espace)">
-              ▶ Lire
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M6 4l14 8-14 8z" /></svg>
+              Lire
             </button>
           )}
           <label className="rate" title="Vitesse de lecture">
             <span>Vitesse</span>
             <input type="range" min={0.6} max={1.4} step={0.05} value={prefs.rate} onChange={(e) => set("rate", +e.target.value)} />
+            <span className="val-badge">{prefs.rate.toFixed(2)}×</span>
           </label>
           <button onClick={() => setPanel((p) => !p)} className={panel ? "on" : ""} title="Taille, police, espacement…">
             Aa
@@ -213,10 +216,13 @@ export default function Reader() {
         </div>
         <div className="win-buttons">
           <button onClick={() => win.minimize()} title="Réduire">
-            –
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M5 12h14" /></svg>
+          </button>
+          <button onClick={() => win.toggleMaximize()} title="Agrandir">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2"><rect x="4" y="4" width="16" height="16" rx="2" /></svg>
           </button>
           <button className="close" onClick={() => win.close()} title="Fermer (Échap)">
-            ✕
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M6 6l12 12M18 6 6 18" /></svg>
           </button>
         </div>
       </header>
@@ -226,6 +232,7 @@ export default function Reader() {
           <label>
             Taille
             <input type="range" min={16} max={48} value={prefs.size} onChange={(e) => set("size", +e.target.value)} />
+            <span className="val-badge">{prefs.size} px</span>
           </label>
           <label>
             Police
@@ -257,16 +264,20 @@ export default function Reader() {
             <input type="checkbox" checked={prefs.ruler} onChange={(e) => set("ruler", e.target.checked)} />
             Règle de lecture
           </label>
-          <label>
-            Fond
-            <select value={prefs.theme} onChange={(e) => set("theme", e.target.value as Prefs["theme"])}>
-              {THEMES.map(([v, n]) => (
-                <option key={v} value={v}>
-                  {n}
-                </option>
-              ))}
-            </select>
-          </label>
+          <div className="theme-swatches" role="group" aria-label="Fond de lecture">
+            <span>Fond</span>
+            {THEMES.map(([v, n, bg]) => (
+              <button
+                key={v}
+                type="button"
+                className={"swatch-btn" + (prefs.theme === v ? " on" : "")}
+                style={{ background: bg }}
+                onClick={() => set("theme", v)}
+                title={n}
+                aria-label={n}
+              />
+            ))}
+          </div>
           {voices.length > 0 && (
             <label>
               Voix
@@ -285,6 +296,9 @@ export default function Reader() {
               </select>
             </label>
           )}
+          <button type="button" onClick={() => setPrefs(DEFAULTS)} title="Rétablir les réglages par défaut">
+            Réinitialiser
+          </button>
         </section>
       )}
 
@@ -313,33 +327,35 @@ export default function Reader() {
           {prefs.ruler && rulerY !== null && (
             <div className="ruler" style={{ top: rulerY - (prefs.size * prefs.line) / 2, height: prefs.size * prefs.line }} />
           )}
-          {!pieces.length && (
-            <p className="empty">
-              Sélectionne un texte dans n'importe quelle application, puis appuie sur <b>Ctrl+Alt+R</b>.
-              <br />
-              Tu peux aussi le copier et cliquer sur <b>Coller</b>, ou l'écrire avec ✎.
-            </p>
-          )}
-          {pieces.map((p, i) =>
-            p.syll.length ? (
-              <span
-                key={i}
-                className={"word" + (i === current ? " speaking" : "")}
-                onClick={() => (playing ? (stop(), play(i)) : speak(p.text, { rate: prefs.rate, voice }))}
-                title="Clique pour écouter ce mot"
-              >
-                {prefs.syllables && p.syll.length > 1
-                  ? p.syll.map((s, k) => (
-                      <span key={k} className={`sy${k % 2}`}>
-                        {s}
-                      </span>
-                    ))
-                  : p.text}
-              </span>
-            ) : (
-              <span key={i}>{p.text}</span>
-            ),
-          )}
+          <div className="page-inner">
+            {!pieces.length && (
+              <p className="empty">
+                Sélectionne un texte dans n'importe quelle application, puis appuie sur <b>Ctrl+Alt+R</b>.
+                <br />
+                Tu peux aussi le copier et cliquer sur <b>Coller</b>, ou l'écrire avec <b>Modifier</b>.
+              </p>
+            )}
+            {pieces.map((p, i) =>
+              p.syll.length ? (
+                <span
+                  key={i}
+                  className={"word" + (i === current ? " speaking" : "")}
+                  onClick={() => (playing ? (stop(), play(i)) : speak(p.text, { rate: prefs.rate, voice }))}
+                  title="Clique pour écouter ce mot"
+                >
+                  {prefs.syllables && p.syll.length > 1
+                    ? p.syll.map((s, k) => (
+                        <span key={k} className={`sy${k % 2}`}>
+                          {s}
+                        </span>
+                      ))
+                    : p.text}
+                </span>
+              ) : (
+                <span key={i}>{p.text}</span>
+              ),
+            )}
+          </div>
         </div>
       )}
     </div>

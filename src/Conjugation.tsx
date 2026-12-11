@@ -42,6 +42,7 @@ function split(form: string, tense: Tense, person: number): [string, string] {
 }
 
 const MODES = ["Indicatif", "Conditionnel", "Subjonctif", "Impératif"];
+const COMMON_VERBS = ["être", "avoir", "aller", "faire", "pouvoir", "vouloir", "prendre", "finir", "savoir", "voir"];
 
 export default function Conjugation({ initial }: { initial: string }) {
   const [query, setQuery] = useState(initial);
@@ -139,10 +140,13 @@ export default function Conjugation({ initial }: { initial: string }) {
         </div>
         <div className="win-buttons">
           <button onClick={() => win.minimize()} title="Réduire">
-            –
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M5 12h14" /></svg>
+          </button>
+          <button onClick={() => win.toggleMaximize()} title="Agrandir">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2"><rect x="4" y="4" width="16" height="16" rx="2" /></svg>
           </button>
           <button className="close" onClick={() => win.close()} title="Fermer (Échap)">
-            ✕
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M6 6l12 12M18 6 6 18" /></svg>
           </button>
         </div>
       </header>
@@ -151,6 +155,13 @@ export default function Conjugation({ initial }: { initial: string }) {
         <div className="empty">
           <p>Tape un verbe à l'infinitif, ou une forme que tu as écrite.</p>
           <p className="muted">Astuce : dans n'importe quelle application, Ctrl+Alt+C ouvre ce tableau sur le dernier verbe que tu as écrit.</p>
+          <div className="quick-verbs">
+            {COMMON_VERBS.map((v) => (
+              <button key={v} className="quick-verb" onClick={() => load(v)}>
+                {v}
+              </button>
+            ))}
+          </div>
         </div>
       )}
 
@@ -181,13 +192,24 @@ export default function Conjugation({ initial }: { initial: string }) {
                 </span>
               )}
             </div>
+            <div className="mode-jumps">
+              {MODES.filter((mode) => table.tenses.some((t) => t.mode === mode)).map((mode) => (
+                <button
+                  key={mode}
+                  className="mode-jump"
+                  onClick={() => document.getElementById(`mode-${mode}`)?.scrollIntoView({ behavior: "smooth", block: "start" })}
+                >
+                  {mode}
+                </button>
+              ))}
+            </div>
           </section>
 
           {MODES.map((mode) => {
             const tenses = table.tenses.filter((t) => t.mode === mode);
             if (!tenses.length) return null;
             return (
-              <section key={mode} className="mode">
+              <section key={mode} id={`mode-${mode}`} className="mode">
                 <h2>{mode}</h2>
                 <div className="grid">
                   {tenses.map((t) => (

@@ -85,6 +85,11 @@ export default function App() {
   return (
     <div className="bar">
       <div className="grip" data-tauri-drag-region title="Déplacer la barre">
+        <svg viewBox="0 0 12 18" width="10" height="15" fill="currentColor" data-tauri-drag-region>
+          <circle cx="3.5" cy="3.5" r="1.4" /><circle cx="8.5" cy="3.5" r="1.4" />
+          <circle cx="3.5" cy="9" r="1.4" /><circle cx="8.5" cy="9" r="1.4" />
+          <circle cx="3.5" cy="14.5" r="1.4" /><circle cx="8.5" cy="14.5" r="1.4" />
+        </svg>
         <span data-tauri-drag-region>Scriba</span>
       </div>
 
@@ -176,39 +181,43 @@ export default function App() {
         ))}
       </div>
 
-      <button
-        className={"tool" + (audio ? " active" : "")}
-        onMouseDown={keep}
-        onClick={() => invoke("set_audio", { on: !audio })}
-        title={audio ? "Lecture audio activée : passe la souris sur un mot pour l'entendre" : "Activer la lecture audio des mots"}
-      >
-        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M11 5 6 9H3v6h3l5 4z" />
-          {audio ? <path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" /> : <path d="m16 9 5 6m0-6-5 6" />}
+      <div className="tool-group">
+        <button
+          className={"tool" + (audio ? " active" : "")}
+          onMouseDown={keep}
+          onClick={() => invoke("set_audio", { on: !audio })}
+          title={audio ? "Lecture audio activée : passe la souris sur un mot pour l'entendre" : "Activer la lecture audio des mots"}
+        >
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M11 5 6 9H3v6h3l5 4z" />
+            {audio ? <path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" /> : <path d="m16 9 5 6m0-6-5 6" />}
+          </svg>
+        </button>
+        <button className="tool" onMouseDown={keep} onClick={() => invoke("open_reader")} title="Lecture du texte sélectionné (Ctrl+Alt+R)">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M2 5h6a4 4 0 0 1 4 4v11a3 3 0 0 0-3-3H2z" />
+            <path d="M22 5h-6a4 4 0 0 0-4 4v11a3 3 0 0 1 3-3h7z" />
+          </svg>
+        </button>
+        <button className="tool" onMouseDown={keep} onClick={() => invoke("open_conj")} title="Conjugaison (Ctrl+Alt+C)">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z" />
+            <path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5" />
+            <path d="M9 8h7M9 12h5" />
+          </svg>
+        </button>
+        <button className="tool" onMouseDown={keep} onClick={() => invoke("open_calc")} title="Calculatrice (Ctrl+Alt+K)">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="5" y="2.5" width="14" height="19" rx="2.5" />
+            <path d="M8.5 6.5h7" />
+            <path d="M8.5 11h.01M12 11h.01M15.5 11h.01M8.5 14.5h.01M12 14.5h.01M15.5 14.5h.01M8.5 18h.01M12 18h.01M15.5 18h.01" />
+          </svg>
+        </button>
+      </div>
+      <button className="hide" onMouseDown={keep} onClick={() => invoke("toggle")} title="Masquer (Ctrl+Alt+L)">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round">
+          <path d="M6 6l12 12M18 6 6 18" />
         </svg>
-      </button>
-      <button className="tool" onMouseDown={keep} onClick={() => invoke("open_reader")} title="Lecture du texte sélectionné (Ctrl+Alt+R)">
-        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M2 5h6a4 4 0 0 1 4 4v11a3 3 0 0 0-3-3H2z" />
-          <path d="M22 5h-6a4 4 0 0 0-4 4v11a3 3 0 0 1 3-3h7z" />
-        </svg>
-      </button>
-      <button className="tool" onMouseDown={keep} onClick={() => invoke("open_conj")} title="Conjugaison (Ctrl+Alt+C)">
-        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z" />
-          <path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5" />
-          <path d="M9 8h7M9 12h5" />
-        </svg>
-      </button>
-      <button className="tool" onMouseDown={keep} onClick={() => invoke("open_calc")} title="Calculatrice (Ctrl+Alt+K)">
-        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-          <rect x="5" y="2.5" width="14" height="19" rx="2.5" />
-          <path d="M8.5 6.5h7" />
-          <path d="M8.5 11h.01M12 11h.01M15.5 11h.01M8.5 14.5h.01M12 14.5h.01M15.5 14.5h.01M8.5 18h.01M12 18h.01M15.5 18h.01" />
-        </svg>
-      </button>
-      <button className="hide" onClick={() => invoke("toggle")} title="Masquer (Ctrl+Alt+L)">
-        ✕
       </button>
     </div>
   );

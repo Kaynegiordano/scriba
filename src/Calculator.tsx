@@ -64,6 +64,7 @@ export default function Calculator() {
   const [history, setHistory] = useState<Line[]>([]);
   const [error, setError] = useState("");
   const [speaking, setSpeaking] = useState(false);
+  const [copied, setCopied] = useState(false);
   const win = getCurrentWindow();
 
   const setPref = <K extends keyof Prefs>(k: K, v: Prefs[K]) =>
@@ -184,20 +185,24 @@ export default function Calculator() {
             Aa
           </button>
           <button onClick={() => setPref("theme", prefs.theme === "creme" ? "sombre" : "creme")} title="Fond crème / sombre">
-            {prefs.theme === "creme" ? "☾" : "☀"}
+            {prefs.theme === "creme" ? (
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" /></svg>
+            ) : (
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></svg>
+            )}
           </button>
           <button
             onClick={() => setPref("pinned", !prefs.pinned)}
             className={prefs.pinned ? "on" : ""}
             title={prefs.pinned ? "Reste au premier plan (cliquer pour libérer)" : "Garder au premier plan"}
           >
-            ⚲
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1V4H8v2a1 1 0 0 1 1 1z" /></svg>
           </button>
           <button onClick={() => win.minimize()} title="Réduire">
-            –
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M5 12h14" /></svg>
           </button>
           <button className="close" onClick={() => win.close()} title="Fermer">
-            ✕
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M6 6l12 12M18 6 6 18" /></svg>
           </button>
         </div>
       </header>
@@ -230,9 +235,31 @@ export default function Calculator() {
         <div className={"result" + (error ? " error" : "")}>{error || (showResult ? "= " + resultText : " ")}</div>
         <div className="words">
           <span>{words || " "}</span>
+          {showResult && resultText && (
+            <button
+              className="copy-res"
+              onClick={() => {
+                navigator.clipboard?.writeText(resultText.replace(/ /g, "")).then(() => {
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 1200);
+                }).catch(() => {});
+              }}
+              title={copied ? "Copié !" : "Copier le résultat"}
+            >
+              {copied ? (
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M5 13l4 4L19 7" /></svg>
+              ) : (
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+              )}
+            </button>
+          )}
           {words && (
             <button className="speak" onClick={read} title={speaking ? "Arrêter" : "Lire le résultat à voix haute"}>
-              {speaking ? "■" : "▶"}
+              {speaking ? (
+                <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2" /></svg>
+              ) : (
+                <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M7 4l13 8-13 8z" /></svg>
+              )}
             </button>
           )}
         </div>
