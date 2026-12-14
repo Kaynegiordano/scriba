@@ -183,8 +183,10 @@ fn open_reader(tx: State<Tx>) {
 }
 
 #[tauri::command]
-fn clipboard_text() -> String {
-    clipboard::get_text().unwrap_or_default()
+async fn clipboard_text() -> String {
+    tauri::async_runtime::spawn_blocking(|| clipboard::get_text().unwrap_or_default())
+        .await
+        .unwrap_or_default()
 }
 
 #[tauri::command]
@@ -328,7 +330,8 @@ fn open_conj(tx: State<Tx>) {
 
 #[tauri::command]
 fn conj_table(verb: String) -> Option<Table> {
-    let (base, pronominal) = Conjugator::split_pronominal(&verb);
+    let lower = verb.trim().to_lowercase();
+    let (base, pronominal) = Conjugator::split_pronominal(&lower);
     conjugator().conjugate(base, pronominal)
 }
 
@@ -513,6 +516,11 @@ fn worker(app: AppHandle, rx: Receiver<Msg>) {
     let refresh = |sentence: &[char], typed: &mut String, items: &mut Vec<Suggestion>, fix: &mut Option<Correction>| {
         if !bar_visible() {
             stale.set(true);
+            typed.clear();
+            items.clear();
+            *fix = None;
+            hook::CORRECTION.store(false, Ordering::Relaxed);
+            hook::LEARNABLE.store(false, Ordering::Relaxed);
             return;
         }
         stale.set(false);
@@ -553,13 +561,23 @@ fn worker(app: AppHandle, rx: Receiver<Msg>) {
         let _ = app.emit("suggestions", Payload { typed: typed.clone(), items: items.clone(), fix: view });
     };
 
-    while let Ok(mut msg) = rx.recv() {
-        // Ne garder que la dernière phrase si plusieurs frappes sont en attente
-        if let Msg::Text(_) = msg {
+    let mut pending: Option<Msg> = None;
+    loop {
+        let mut msg = match pending.take() {
+            Some(m) => m,
+            None => match rx.recv() {
+                Ok(m) => m,
+                Err(_) => break,
+            },
+        };
+        // Ne garder que la dernière phrase si plusieurs Msg::Text consécutifs sont en attente,
+        // sans jamais jeter un Msg::Text qui précède une autre action (Auto, DoubleSpace, Fix…).
+        if matches!(msg, Msg::Text(_)) {
             while let Ok(next) = rx.try_recv() {
-                let is_text = matches!(next, Msg::Text(_));
-                msg = next;
-                if !is_text {
+                if matches!(next, Msg::Text(_)) {
+                    msg = next;
+                } else {
+                    pending = Some(next);
                     break;
                 }
             }
@@ -576,15 +594,22 @@ fn worker(app: AppHandle, rx: Receiver<Msg>) {
             Msg::Pick(i) => {
                 let Some(s) = items.get(i) else { continue };
                 let erase = typed.chars().count();
+                if erase > sentence.len() {
+                    continue;
+                }
                 let text = format!("{} ", s.word);
                 retype(erase, &text, true);
-                let keep = sentence.len() - erase;
+                let keep = sentence.len().saturating_sub(erase);
                 sentence.truncate(keep);
                 sentence.extend(text.chars());
                 refresh(&sentence, &mut typed, &mut items, &mut fix);
             }
             Msg::Fix => {
                 let Some(c) = fix.take() else { continue };
+                if c.start > c.end || c.end > sentence.len() {
+                    refresh(&sentence, &mut typed, &mut items, &mut fix);
+                    continue;
+                }
                 let erase = sentence.len() - c.start;
                 let rest: String = sentence[c.end..].iter().collect();
                 let text = format!("{}{rest}", c.replacement);

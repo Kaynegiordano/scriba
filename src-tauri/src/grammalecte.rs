@@ -13,9 +13,9 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::{channel, sync_channel, Sender, SyncSender};
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const VERSION: &str = "2.3.0";
@@ -36,12 +36,12 @@ pub struct Error {
     pub msg: String,
 }
 
-type Request = (String, Sender<Vec<Error>>);
+type Request = (String, Instant, Sender<Vec<Error>>);
 
 enum State {
     Off,
     Starting,
-    Ready(Sender<Request>),
+    Ready(SyncSender<Request>),
 }
 
 /// Pourquoi Grammalecte ne tourne pas (pour le menu de Scriba).
@@ -85,7 +85,11 @@ fn cache() -> &'static Mutex<(String, Vec<Error>)> {
 
 fn package_dir() -> Option<PathBuf> {
     if let Some(v) = std::env::var_os("SCRIBA_GRAMMALECTE") {
-        return (v != "off").then(|| PathBuf::from(v));
+        if v == "off" {
+            return None;
+        }
+        #[cfg(any(test, debug_assertions))]
+        return Some(PathBuf::from(v));
     }
     std::env::var_os("LOCALAPPDATA").map(|a| PathBuf::from(a).join("Scriba").join(format!("grammalecte-{VERSION}")))
 }
@@ -97,6 +101,7 @@ fn ready_dir() -> Option<PathBuf> {
 
 /// Le vrai python.exe (pas l'alias du Microsoft Store), sinon le lanceur py.exe.
 fn python() -> Option<(PathBuf, Vec<&'static str>)> {
+    #[cfg(any(test, debug_assertions))]
     if let Some(p) = std::env::var_os("SCRIBA_PYTHON") {
         return Some((PathBuf::from(p), vec![]));
     }
@@ -122,7 +127,7 @@ fn unzip(zip: &PathBuf, dir: &PathBuf) -> Result<(), String> {
 /// Premier lancement : télécharge et décompresse Grammalecte (≈ 6 Mo), vérifié par son empreinte.
 fn install(dir: &PathBuf) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let zip = dir.with_extension("zip");
+    let zip = dir.parent().unwrap_or(dir).join(format!("grammalecte-{VERSION}.zip"));
     let (_, sha) = crate::net::download(URL, &zip)?;
     if sha != SHA256 {
         let _ = std::fs::remove_file(&zip);
@@ -150,15 +155,21 @@ pub fn start() {
     std::thread::spawn(|| {
         // le processus Python peut s'arrêter (mise en veille, antivirus, mémoire) : on le relance, quelques fois
         // seulement ; s'il n'a jamais démarré (Python absent, pas de réseau), on réessaiera au prochain lancement
+        let mut last_problem = "";
         for attempt in 0..5 {
             let (was_ready, problem) = run();
-            set_state(State::Off, problem);
+            last_problem = problem;
             if !was_ready {
+                set_state(State::Off, problem);
                 return;
             }
-            std::thread::sleep(Duration::from_secs(5 * (attempt + 1)));
-            set_state(State::Starting, "");
+            if attempt + 1 < 5 {
+                // garder Starting empêche un double start() concurrent pendant la pause de reconnexion
+                set_state(State::Starting, "");
+                std::thread::sleep(Duration::from_secs(5 * (attempt + 1)));
+            }
         }
+        set_state(State::Off, last_problem);
     });
 }
 
@@ -167,7 +178,11 @@ fn run() -> (bool, &'static str) {
     let Some(dir) = package_dir() else { return (false, "désactivée") };
     // Python d'abord : inutile de télécharger Grammalecte sur un PC qui ne pourra pas le lancer
     let Some((py, pre)) = python() else { return (false, "Python n'est pas installé") };
-    if ready_dir().is_none() && std::env::var_os("SCRIBA_GRAMMALECTE").is_none() && install(&dir).is_err() {
+    #[cfg(any(test, debug_assertions))]
+    let custom_dir = std::env::var_os("SCRIBA_GRAMMALECTE").is_some();
+    #[cfg(not(any(test, debug_assertions)))]
+    let custom_dir = false;
+    if ready_dir().is_none() && !custom_dir && install(&dir).is_err() {
         return (false, "téléchargement impossible");
     }
     let script = dir.join("scriba_gc.py");
@@ -194,10 +209,14 @@ fn run() -> (bool, &'static str) {
         let _ = child.wait();
         return (false, "Python ne démarre pas");
     }
-    let (tx, rx) = channel::<Request>();
+    let (tx, rx) = sync_channel::<Request>(4);
     set_state(State::Ready(tx), "");
     // une requête à la fois : chaque réponse correspond toujours à sa question
-    for (text, reply) in rx {
+    for (text, sent_at, reply) in rx {
+        // requête déjà expirée côté appelant : on la saute pour ne pas embouteiller Python
+        if sent_at.elapsed() >= TIMEOUT {
+            continue;
+        }
         let Ok(q) = serde_json::to_string(&text) else { continue };
         if writeln!(stdin, "{q}").is_err() || stdin.flush().is_err() {
             break;
@@ -243,7 +262,7 @@ pub fn errors(text: &str) -> Option<Vec<Error>> {
         _ => return None,
     };
     let (rtx, rrx) = channel();
-    tx.send((text.to_string(), rtx)).ok()?;
+    tx.try_send((text.to_string(), Instant::now(), rtx)).ok()?;
     let errs = rrx.recv_timeout(TIMEOUT).ok()?;
     *cache().lock().unwrap() = (text.to_string(), errs.clone());
     Some(errs)

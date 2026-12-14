@@ -30,8 +30,12 @@ fn index() -> &'static HashMap<u32, (usize, usize)> {
         while i + 8 <= PACK.len() {
             let id = u32::from_le_bytes(PACK[i..i + 4].try_into().unwrap());
             let len = u32::from_le_bytes(PACK[i + 4..i + 8].try_into().unwrap()) as usize;
+            let Some(end) = i.checked_add(8).and_then(|s| s.checked_add(len)) else { break };
+            if end > PACK.len() {
+                break;
+            }
             out.insert(id, (i + 8, len));
-            i += 8 + len;
+            i = end;
         }
         out
     })
@@ -53,8 +57,16 @@ pub fn id_for(lex: &Lexicon, word: &str) -> Option<u32> {
         }
     }
     let bases = [w.strip_suffix('s'), w.strip_suffix('x'), w.strip_suffix("es"), w.strip_suffix('e')];
-    let found = bases.into_iter().flatten().find_map(|base| m.get(base).copied());
-    found
+    if let Some(found) = bases.into_iter().flatten().find_map(|base| m.get(base).copied()) {
+        return Some(found);
+    }
+    if let Some(stem) = w.strip_suffix("aux") {
+        let singular = format!("{stem}al");
+        if let Some(id) = m.get(singular.as_str()).copied() {
+            return Some(id);
+        }
+    }
+    None
 }
 
 /// L'image (data URL) si elle est dans Scriba.
@@ -87,6 +99,7 @@ mod tests {
         let l = lex();
         let maison = id_for(l, "maison").unwrap();
         assert_eq!(id_for(l, "maisons"), Some(maison));
+        assert_eq!(id_for(l, "chevaux"), id_for(l, "cheval"));
         assert_eq!(id_for(l, "mangeaient"), id_for(l, "manger"));
         assert!(data_url(maison).unwrap().starts_with("data:image/png;base64,iVBOR"));
         assert_eq!(base64(b"Man"), "TWFu");

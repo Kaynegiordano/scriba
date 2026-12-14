@@ -76,7 +76,7 @@ fn det_gn(w: &str) -> Option<u8> {
 }
 
 fn starts_with_vowel(w: &str) -> bool {
-    w.starts_with(['a', 'e', 'é', 'è', 'ê', 'i', 'î', 'o', 'ô', 'u', 'y', 'â', 'œ'])
+    w.starts_with(['a', 'e', 'é', 'è', 'ê', 'ë', 'i', 'î', 'ï', 'o', 'ô', 'ö', 'u', 'ù', 'û', 'ü', 'y', 'à', 'â', 'ä', 'œ', 'æ'])
 }
 
 /// Premier mot de la proposition qui contient `i` (après « et », « quand », « parce que »…).
@@ -383,7 +383,7 @@ fn lemma_is(lex: &Lexicon, e: &Entry, names: &[&'static str]) -> Option<&'static
 }
 
 /// Auxiliaire (avoir / être) conjugué juste avant le mot `i`, avec un sujet.
-fn aux_before<'a>(lex: &'a Lexicon, toks: &[Token], i: usize) -> Option<(&'static str, usize)> {
+fn aux_before(lex: &Lexicon, toks: &[Token], i: usize) -> Option<(&'static str, usize)> {
     let mut j = prev_index(toks, i, ADVERBS)?;
     // « as-tu acheté », « a-t-il fini » : le sujet est inversé, l'auxiliaire est avant lui
     let mut inverted = false;
@@ -574,7 +574,7 @@ const CUES: &[(&str, Cues)] = &[
     ("peche", &[
         ("pêche", &["poisson", "poissons", "canne", "mer", "riviere", "lac", "filet", "bateau", "truite", "saumon", "peche", "pecheur", "pecher",
                     "fruit", "fruits", "abricot", "nectarine", "tarte", "jus", "noyau", "peches", "dessert", "mange", "mangeons", "etang"]),
-        ("pèche", &["ca", "problème", "probleme", "defaut", "erreur", "faute", "souci", "faiblesse", "ou"]),
+        ("pèche", &["ca", "probleme", "defaut", "erreur", "faute", "souci", "faiblesse", "ou"]),
         ("péché", &["eglise", "dieu", "confession", "pardon", "religion", "capital", "mignon", "mortel", "pretre", "cure", "diable", "enfer", "paradis", "ange", "bible"]),
     ]),
     ("tache", &[
@@ -1293,11 +1293,22 @@ pub fn check(lex: &Lexicon, chars: &[char]) -> Vec<Correction> {
     }
     // deux mots voisins signalés pour le même désaccord sont deux façons de le corriger, pas deux fautes :
     // « le maison » -> on change le déterminant ; « a manger » -> on change le verbe, pas « a » en « à »
+    found.sort_by_key(|c| c.start);
     let mut drop = vec![false; found.len()];
     for a in 0..found.len() {
+        if drop[a] {
+            continue;
+        }
         for b in a + 1..found.len() {
+            if drop[b] {
+                continue;
+            }
             let (x, y) = (&found[a], &found[b]);
-            if y.start.saturating_sub(x.end) > 1 || x.end > y.start {
+            if y.start.saturating_sub(x.end) > 1 {
+                continue;
+            }
+            if x.end > y.start {
+                drop[b] = true;
                 continue;
             }
             let short = |c: &Correction| c.original.chars().count() <= 3;
@@ -1305,6 +1316,7 @@ pub fn check(lex: &Lexicon, chars: &[char]) -> Vec<Correction> {
                 drop[b] = true;
             } else if short(x) && !short(y) {
                 drop[a] = true;
+                break;
             } else if short(y) && !short(x) {
                 drop[b] = true;
             }
@@ -2431,7 +2443,7 @@ pub fn auto_fixes(lex: &Lexicon, sentence: &[char], term: char, mode: u8) -> Vec
     chars.push(term);
     let mut out: Vec<Correction> = check(lex, &chars)
         .into_iter()
-        .filter(|c| c.auto && end - c.start <= LOOK_BACK)
+        .filter(|c| c.auto && c.end <= end && end - c.start <= LOOK_BACK)
         .filter(|c| mode == custom::FULL || c.kind == "orthographe")
         .filter(|c| !glued(sentence, c.start))
         // sigles et mots en majuscules (SMS, USB) : jamais

@@ -1,16 +1,3 @@
-/* OpenDyslexic — Abbie Gonzalez, SIL Open Font License 1.1 (fonts/OFL.txt) */
-@font-face {
-  font-family: "OpenDyslexic";
-  src: url("./fonts/OpenDyslexic-Regular.woff2") format("woff2");
-  font-weight: 400;
-}
-
-@font-face {
-  font-family: "OpenDyslexic";
-  src: url("./fonts/OpenDyslexic-Bold.woff2") format("woff2");
-  font-weight: 700;
-}
-
 html.reader-page,
 html.reader-page body,
 html.reader-page #root {
@@ -19,15 +6,25 @@ html.reader-page #root {
 }
 
 html.reader-page {
+  color-scheme: light;
   --paper: #fbf6e9;
   --ink: #26221a;
-  --soft: #8a8170;
+  --soft: #5d5649;
   --bar: rgba(0, 0, 0, 0.04);
-  --line: rgba(0, 0, 0, 0.08);
+  --line: rgba(0, 0, 0, 0.09);
   --sy0: #1f5fbf;
-  --sy1: #c0392b;
+  --sy1: #b83227;
+  --primary-bg: #1f5fbf;
+  --primary-fg: #ffffff;
   --hl: rgba(255, 196, 0, 0.45);
   --rule: rgba(31, 95, 191, 0.1);
+}
+
+html.reader-page:has(.theme-sombre),
+html.reader-page:has(.theme-sombre) body,
+html.reader-page:has(.theme-sombre) #root {
+  color-scheme: dark;
+  background: #0e1015;
 }
 
 .reader {
@@ -52,13 +49,16 @@ html.reader-page {
 }
 
 .reader.theme-sombre {
-  --paper: #11141c;
+  color-scheme: dark;
+  --paper: #0e1015;
   --ink: #e8ecf4;
-  --soft: #8c96aa;
-  --bar: #171b23;
+  --soft: #96a2b8;
+  --bar: #13161d;
   --line: #252b36;
   --sy0: #7ab3ff;
   --sy1: #ff8a7a;
+  --primary-bg: #2563eb;
+  --primary-fg: #ffffff;
   --hl: rgba(255, 196, 0, 0.35);
   --rule: rgba(122, 179, 255, 0.14);
 }
@@ -115,9 +115,15 @@ html.reader-page {
 
 .reader button.primary {
   border-color: transparent;
-  background: var(--sy0);
-  color: #fff;
+  background: var(--primary-bg);
+  color: var(--primary-fg);
   font-weight: 600;
+}
+
+.reader button.primary:hover:not(:disabled) {
+  background: var(--primary-bg);
+  color: var(--primary-fg);
+  filter: brightness(1.1);
 }
 
 .reader .rate {
@@ -173,10 +179,11 @@ html.reader-page {
   accent-color: var(--sy0);
 }
 .reader .val-badge {
-  font-family: "Cascadia Mono", Consolas, monospace;
-  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  font-weight: 600;
   color: var(--ink);
-  min-width: 40px;
+  min-width: 38px;
 }
 .reader .theme-swatches {
   display: inline-flex;
@@ -266,4 +273,21 @@ html.reader-page {
   border-top: 2px solid var(--sy0);
   border-bottom: 2px solid var(--sy0);
   opacity: 0.7;
+}
+
+@media (max-width: 740px) {
+  .reader .titlebar {
+    gap: 8px;
+    padding: 8px 8px 8px 12px;
+  }
+  .reader .rate > span:first-child {
+    display: none;
+  }
+  .reader .rate input {
+    width: 64px;
+  }
+  .reader button {
+    padding: 0 9px;
+    font-size: 13px;
+  }
 }

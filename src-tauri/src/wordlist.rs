@@ -18,7 +18,8 @@ fn contains(list: &str, word: &str) -> bool {
         // la ligne qui contient `mid`
         let start = bytes[..mid].iter().rposition(|b| *b == b'\n').map_or(0, |p| p + 1);
         let end = bytes[mid..].iter().position(|b| *b == b'\n').map_or(bytes.len(), |p| mid + p);
-        match bytes[start..end].cmp(w) {
+        let line = bytes[start..end].strip_suffix(b"\r").unwrap_or(&bytes[start..end]);
+        match line.cmp(w) {
             std::cmp::Ordering::Equal => return true,
             std::cmp::Ordering::Less => lo = end + 1,
             std::cmp::Ordering::Greater => hi = start,

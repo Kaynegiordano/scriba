@@ -1,6 +1,6 @@
 [package]
 name = "scriba"
-version = "1.1.0"
+version = "1.1.1"
 description = "Scriba — aide à l'écriture"
 edition = "2021"
 

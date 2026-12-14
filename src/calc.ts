@@ -14,7 +14,7 @@ function tokenize(src: string): Tok[] | string {
     } else if (/[0-9]/.test(c) || c === "," || c === ".") {
       let j = i;
       while (j < src.length && /[0-9,.]/.test(src[j])) j++;
-      const raw = src.slice(i, j).replace(",", ".");
+      const raw = src.slice(i, j).replaceAll(",", ".");
       if ((raw.match(/\./g) ?? []).length > 1 || raw === ".") return "Nombre incorrect";
       out.push({ t: "num", v: parseFloat(raw) });
       i = j;
@@ -61,8 +61,8 @@ export function evaluate(src: string): Result {
         const b = unary();
         if (op === "÷" && b === 0) fail("Division par zéro impossible");
         a = op === "×" ? a * b : a / b;
-      } else if (isOp("(") || isOp("√")) {
-        a *= unary(); // 2(3+4) = 2 × 7
+      } else if (isOp("(") || isOp("√") || peek()?.t === "num") {
+        a *= unary(); // 2(3+4) = 2 × 7, (2+3)4 = 20
       } else {
         return a;
       }
@@ -76,6 +76,12 @@ export function evaluate(src: string): Result {
     if (isOp("+")) {
       p++;
       return unary();
+    }
+    if (isOp("√")) {
+      p++;
+      const v = unary();
+      if (v < 0) fail("Pas de racine carrée d'un nombre négatif");
+      return Math.sqrt(v);
     }
     return power();
   };
@@ -109,38 +115,49 @@ export function evaluate(src: string): Result {
       p++;
       return v;
     }
-    if (t.v === "√") {
-      p++;
-      const v = primary();
-      if (v < 0) fail("Pas de racine carrée d'un nombre négatif");
-      return Math.sqrt(v);
-    }
     return fail("Il manque un nombre");
   };
 
   try {
     const v = expr();
     if (p < toks.length) return { ok: false, error: "Expression incomplète" };
+    if (Number.isNaN(v)) return { ok: false, error: "Calcul impossible" };
     if (!Number.isFinite(v)) return { ok: false, error: "Résultat trop grand" };
-    return { ok: true, value: Number(v.toPrecision(12)) };
+    const clean = Number(v.toPrecision(12));
+    return { ok: true, value: Object.is(clean, -0) ? 0 : clean };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }
 }
 
-/** Écriture décimale simple du nombre (sans bruit de calcul, sans exposant). */
+/** Écriture décimale simple du nombre (sans bruit de calcul, sans notation scientifique). */
 function plain(n: number): string {
   const x = Number(Math.abs(n).toPrecision(12));
+  if (x === 0) return "0";
   const text = String(x);
-  return /e/.test(text) ? x.toFixed(10).replace(/0+$/, "").replace(/\.$/, "") : text;
+  if (!/[eE]/.test(text)) return text;
+  const [mantissa, expStr] = text.split(/[eE]/);
+  const exp = parseInt(expStr, 10);
+  const digits = mantissa.replace(".", "");
+  const dotPos = mantissa.includes(".") ? mantissa.indexOf(".") : mantissa.length;
+  const newDot = dotPos + exp;
+  if (newDot <= 0) {
+    return ("0." + "0".repeat(-newDot) + digits).replace(/0+$/, "").replace(/\.$/, "") || "0";
+  }
+  if (newDot >= digits.length) {
+    return digits + "0".repeat(newDot - digits.length);
+  }
+  return (digits.slice(0, newDot) + "." + digits.slice(newDot)).replace(/0+$/, "").replace(/\.$/, "");
 }
 
 /** 1234.5 -> « 1 234,5 » (espaces fines, virgule). */
 export function formatNumber(n: number): string {
   if (Object.is(n, -0)) n = 0;
-  const [int, dec] = plain(n).split(".");
+  const p = plain(n);
+  const [int, dec] = p.split(".");
   const grouped = int.replace(/\B(?=(\d{3})+(?!\d))/g, "\u202f");
-  return (n < 0 ? "−" : "") + grouped + (dec ? "," + dec : "");
+  const neg = n < 0 && p !== "0";
+  return (neg ? "−" : "") + grouped + (dec ? "," + dec : "");
 }
 
 const UNITS = ["zéro", "un", "deux", "trois", "quatre", "cinq", "six", "sept", "huit", "neuf", "dix", "onze", "douze", "treize", "quatorze", "quinze", "seize"];
@@ -175,8 +192,10 @@ function integerWords(n: number): string {
   const millions = Math.floor(n / 1e6) % 1000;
   const milliers = Math.floor(n / 1e3) % 1000;
   const rest = n % 1000;
-  if (milliards) parts.push(below1000(milliards, false) + " milliard" + (milliards > 1 ? "s" : ""));
-  if (millions) parts.push(below1000(millions, false) + " million" + (millions > 1 ? "s" : ""));
+  // « million » et « milliard » sont des noms : « deux cents millions », « quatre-vingts milliards »
+  // seul « mille » reste invariable (« deux cent mille », « quatre-vingt mille »)
+  if (milliards) parts.push(below1000(milliards, true) + " milliard" + (milliards > 1 ? "s" : ""));
+  if (millions) parts.push(below1000(millions, true) + " million" + (millions > 1 ? "s" : ""));
   if (milliers) parts.push(milliers === 1 ? "mille" : below1000(milliers, false) + " mille");
   if (rest) parts.push(below1000(rest, true));
   return parts.join(" ");
@@ -185,12 +204,20 @@ function integerWords(n: number): string {
 /** 42.5 -> « quarante-deux virgule cinq » ; vide si le nombre est trop grand. */
 export function numberWords(n: number): string {
   if (!Number.isFinite(n) || Math.abs(n) >= 1e12) return "";
-  const [int, dec] = plain(n).split(".");
-  let words = integerWords(parseInt(int, 10));
+  const p = plain(n);
+  const [int, dec] = p.split(".");
+  const intVal = parseInt(int, 10);
+  if (!Number.isFinite(intVal) || intVal >= 1e12) return "";
+  let words = integerWords(intVal);
   if (dec) {
     const zeros = dec.match(/^0*/)![0].length;
     const tail = dec.slice(zeros);
-    words += " virgule" + " zéro".repeat(zeros) + (tail ? " " + integerWords(parseInt(tail, 10)) : "");
+    const tailVal = tail ? parseInt(tail, 10) : 0;
+    if (tail && (!Number.isFinite(tailVal) || tailVal >= 1e12)) {
+      words += " virgule " + [...dec].map((d) => UNITS[Number(d)]).join(" ");
+    } else {
+      words += " virgule" + " zéro".repeat(zeros) + (tail ? " " + integerWords(tailVal) : "");
+    }
   }
-  return (n < 0 ? "moins " : "") + words;
+  return (n < 0 && p !== "0" ? "moins " : "") + words;
 }

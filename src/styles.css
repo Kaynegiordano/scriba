@@ -15,11 +15,27 @@
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
+/* OpenDyslexic — Abbie Gonzalez, SIL Open Font License 1.1 (fonts/OFL.txt) */
+@font-face {
+  font-family: "OpenDyslexic";
+  font-display: swap;
+  src: url("./fonts/OpenDyslexic-Regular.woff2") format("woff2");
+  font-weight: 400;
+}
+
+@font-face {
+  font-family: "OpenDyslexic";
+  font-display: swap;
+  src: url("./fonts/OpenDyslexic-Bold.woff2") format("woff2");
+  font-weight: 700;
+}
+
 :root {
+  color-scheme: dark;
   --bg: rgba(16, 19, 26, 0.96);
   --border: rgba(255, 255, 255, 0.11);
   --text: #e8ecf4;
-  --muted: #8490a6;
+  --muted: #8f9bb3;
   --chip: rgba(255, 255, 255, 0.055);
   --chip-hover: rgba(255, 255, 255, 0.12);
   --accent: #3b82f6;
@@ -30,26 +46,29 @@
   --ok: #34d399;
   --ok-bg: rgba(52, 211, 153, 0.12);
   --warn-bg: rgba(245, 158, 11, 0.12);
+  --bar-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 2px 6px rgba(0, 0, 0, 0.32);
   font-family: "Outfit", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   color: var(--text);
 }
 
 @media (prefers-color-scheme: light) {
   :root {
+    color-scheme: light;
     --bg: rgba(248, 250, 253, 0.97);
-    --border: rgba(22, 30, 43, 0.12);
+    --border: rgba(22, 30, 43, 0.13);
     --text: #161e2b;
-    --muted: #5d6a7d;
+    --muted: #4b5565;
     --chip: rgba(22, 30, 43, 0.045);
     --chip-hover: rgba(22, 30, 43, 0.095);
-    --accent: #2f6fdb;
-    --verb: #7c3aed;
-    --accord: #0284c7;
-    --homo: #e11d48;
-    --warn: #c26a00;
+    --accent: #2563eb;
+    --verb: #6d28d9;
+    --accord: #0369a1;
+    --homo: #be123c;
+    --warn: #9a3412;
     --ok: #15803d;
     --ok-bg: rgba(21, 128, 61, 0.1);
     --warn-bg: rgba(217, 119, 6, 0.1);
+    --bar-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 2px 6px rgba(15, 23, 42, 0.12);
   }
 }
 
@@ -67,6 +86,14 @@ body,
   user-select: none;
 }
 
+button:focus-visible,
+[tabindex]:focus-visible,
+select:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .bar {
   height: calc(100% - 8px);
   margin: 4px;
@@ -77,7 +104,7 @@ body,
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 15px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 4px 14px rgba(0, 0, 0, 0.28);
+  box-shadow: var(--bar-shadow);
 }
 
 .grip {
@@ -93,7 +120,11 @@ body,
   color: var(--muted);
   border-right: 1px solid var(--border);
 }
-.grip svg { opacity: 0.55; flex-shrink: 0; }
+.grip svg {
+  opacity: 0.55;
+  flex-shrink: 0;
+  pointer-events: none;
+}
 
 .typed {
   min-width: 72px;
@@ -286,11 +317,20 @@ body,
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
+  max-width: 245px;
+  min-width: 0;
   padding: 5px 12px 5px 8px;
   border: 1.5px solid var(--ok);
   border-radius: 10px;
   background: var(--ok-bg);
   animation: pop 0.18s ease-out both;
+}
+
+.notice .w {
+  font-size: 15px;
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .notice .mark {
@@ -414,4 +454,15 @@ body,
 
 .update:not(:disabled):hover {
   filter: brightness(1.12);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

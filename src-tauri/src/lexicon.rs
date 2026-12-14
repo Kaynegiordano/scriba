@@ -264,20 +264,24 @@ fn near_params() -> (f32, f32) {
 impl Ngrams {
     pub fn load(data: &str) -> Self {
         let mut m = Ngrams::default();
-        for (i, line) in data.lines().enumerate() {
+        for line in data.lines() {
             let mut f = line.split('\t');
             let (Some(w), Some(c)) = (f.next(), f.next()) else { continue };
-            m.ids.insert(w.to_string(), i as u32);
+            let id = m.count.len() as u32;
+            m.ids.insert(w.to_string(), id);
             let c: u32 = c.parse().unwrap_or(0);
             m.count.push(c);
             m.total += c as f32;
-            let next: Vec<(u32, u32)> = f
+            let mut next: Vec<(u32, u32)> = f
                 .next()
                 .unwrap_or("")
                 .split(' ')
                 .filter_map(|p| p.split_once(':'))
                 .filter_map(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))
                 .collect();
+            if !next.windows(2).all(|w| w[0].0 <= w[1].0) {
+                next.sort_unstable_by_key(|p| p.0);
+            }
             m.next.push(next.into_boxed_slice());
         }
         m
@@ -325,6 +329,9 @@ impl Ngrams {
     /// À quel point `b` suit volontiers `a` : ln(P(b | a) / P(b)), lissé ; 0 = sans avis.
     /// Un mot absent du modèle (`b` = None) est traité comme un mot jamais vu.
     fn raw(&self, a: u32, b: Option<u32>) -> f32 {
+        if self.total <= 0.0 {
+            return 0.0;
+        }
         let na = self.count[a as usize] as f32;
         let (nab, pb) = match b {
             Some(b) => (self.pair(a, b) as f32, (self.count[b as usize] as f32).max(0.5) / self.total),
@@ -1038,6 +1045,7 @@ impl Lexicon {
             return None;
         }
         let mut cands: HashMap<u32, f32> = HashMap::new();
+        let typed_no_accent = !typed.chars().any(|c| c != fold(&c.to_string()).chars().next().unwrap_or(c));
         let exact = [phonemes(typed, true), phonemes(typed, false)];
         let mut keys = vec![key(&exact[0]), key(&exact[1])];
         keys.dedup();
@@ -1052,18 +1060,19 @@ impl Lexicon {
                     if letters == 2 && e.word.chars().next().map(|c| fold(&c.to_string())) != folded.chars().next().map(|c| c.to_string()) {
                         continue;
                     }
+                    let ef = fold(&e.word);
                     // après « je », « il »… : un verbe est attendu, pas un nom
                     let noun_after_subject = Self::verb_expected(hint) && e.verbs.is_empty();
                     // même prononciation exacte (« pleu » : pleut, pas plaît)
                     // (« pome » se prononce comme pomme : la consonne dédoublée compte comme le même son)
                     let exact = exact.iter().any(|p| **p == *e.pron)
-                        || typo_cost(fold(&e.word).as_bytes(), folded.as_bytes()).is_some_and(|c| c <= 0.6);
+                        || typo_cost(ef.as_bytes(), folded.as_bytes()).is_some_and(|c| c <= 0.6);
                     // à son poids près, le mot le plus proche de ce qui a été tapé (« meileur » : meilleur)
-                    let near = 0.7 * edit_distance(fold(&e.word).as_bytes(), folded.as_bytes()) as f32;
+                    let near = 0.7 * edit_distance(ef.as_bytes(), folded.as_bytes()) as f32;
                     let s = e.weight + Self::adjust(e, hint) + self.context(*idx, hint, false) - near - if noun_after_subject { 2.5 } else { 0.0 }
                         + if exact { 2.0 } else { 0.0 }
-                        + if silent_end(&fold(&e.word), &folded) { 2.0 } else { 0.0 };
-                    let s = s - if !typed.chars().any(|c| c != fold(&c.to_string()).chars().next().unwrap_or(c)) && fold(&e.word) != e.word.to_lowercase() { 1.0 } else { 0.0 };
+                        + if silent_end(&ef, &folded) { 2.0 } else { 0.0 }
+                        - if typed_no_accent && ef != e.word.to_lowercase() { 1.0 } else { 0.0 };
                     let old = cands.entry(*idx).or_insert(f32::MIN);
                     *old = old.max(s);
                 }

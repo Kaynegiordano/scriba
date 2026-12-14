@@ -60,6 +60,8 @@ pub struct Table {
     pub verb: String,
     /// forme pronominale (« se laver »)
     pub pronominal: bool,
+    /// h aspiré (« se hâter », « se heurter » : pas d'élision)
+    pub aspirate: bool,
     pub group: &'static str,
     pub aux: &'static str,
     pub present_participle: String,
@@ -83,8 +85,10 @@ impl Conjugator {
                     templates.push((name.to_string(), cells));
                 }
                 ["V", verb, t, asp] => {
-                    if let Ok(t) = t.parse() {
-                        verbs.insert(verb.to_string(), Verb { template: t, aspirate: *asp == "1" });
+                    if let Ok(t) = t.parse::<usize>() {
+                        if t < templates.len() {
+                            verbs.insert(verb.to_string(), Verb { template: t, aspirate: *asp == "1" });
+                        }
                     }
                 }
                 _ => {}
@@ -167,19 +171,28 @@ impl Conjugator {
                 .collect();
             Tense { mode, name, tip, rows }
         };
+        // accord du participe passé avec « être » (sans doubler le « s » sur pris/mis/assis)
+        let agree_pp = |plural: bool| -> String {
+            if !etre {
+                return pp.clone();
+            }
+            if !plural {
+                format!("{pp}(e)")
+            } else if pp.ends_with('s') {
+                format!("{pp}(es)")
+            } else {
+                format!("{pp}(e)s")
+            }
+        };
         // temps composé : auxiliaire (au temps donné) + participe passé, accordé au besoin
         let compound = |mode: &'static str, name: &'static str, tip: &'static str, aux_start: usize, que: bool| -> Tense {
             let rows = (0..6)
                 .filter_map(|p| {
                     let a = self.cell(aux, aux_start + p)?;
-                    let form = match (etre, p) {
-                        (true, 0..=2) => format!("{pp}(e)"),
-                        (true, _) => format!("{pp}(e)s"),
-                        (false, _) => pp.clone(),
-                    };
                     if pp.is_empty() {
                         return None;
                     }
+                    let form = agree_pp(p >= 3);
                     let pronoun = subject(p, &a, que);
                     Some(Row { person: p, pronoun: format!("{pronoun}{}", joined(&pronoun)), aux: format!("{a} "), form })
                 })
@@ -219,7 +232,7 @@ impl Conjugator {
                 .iter()
                 .filter_map(|(k, who)| {
                     let a = self.cell(aux, IMPER + k)?;
-                    let form = if etre { format!("{pp}(e){}", if *k == 0 { "" } else { "s" }) } else { pp.clone() };
+                    let form = agree_pp(*k > 0);
                     Some(Row { person: *k, pronoun: format!("{who} "), aux: format!("{a} "), form })
                 })
                 .collect();
@@ -237,6 +250,7 @@ impl Conjugator {
         Some(Table {
             verb: self.cell(verb, INF).unwrap_or_else(|| verb.to_string()),
             pronominal,
+            aspirate: v.aspirate,
             group,
             aux,
             present_participle: self.cell(verb, PAR_PRE).unwrap_or_default(),
@@ -310,5 +324,10 @@ mod tests {
         assert_eq!(Conjugator::split_pronominal("s'habiller"), ("habiller", true));
         assert_eq!(Conjugator::split_pronominal("se laver"), ("laver", true));
         assert_eq!(Conjugator::split_pronominal("manger"), ("manger", false));
+        // pas de double « s » sur les participes passés terminant déjà par « s »
+        assert_eq!(pron("mettre", "Passé composé", "Indicatif")[3], "nous nous sommes mis(es)");
+        assert_eq!(pron("asseoir", "Passé composé", "Indicatif")[5], "ils / elles se sont assis(es)");
+        assert!(c().conjugate("haïr", true).unwrap().aspirate);
+        assert!(!c().conjugate("habiller", true).unwrap().aspirate);
     }
 }

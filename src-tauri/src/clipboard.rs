@@ -1,9 +1,10 @@
 //! Presse-papiers (texte seulement) : pour lire à voix haute le texte sélectionné.
 
+use windows_sys::Win32::Foundation::GlobalFree;
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber, OpenClipboard, SetClipboardData,
 };
-use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE};
 
 const CF_UNICODETEXT: u32 = 13;
 
@@ -32,8 +33,9 @@ pub fn get_text() -> Option<String> {
         if p.is_null() {
             None
         } else {
+            let max = GlobalSize(h) / 2;
             let mut n = 0;
-            while *p.add(n) != 0 {
+            while n < max && *p.add(n) != 0 {
                 n += 1;
             }
             let s = String::from_utf16_lossy(std::slice::from_raw_parts(p, n));
@@ -55,10 +57,14 @@ pub fn set_text(s: &str) {
         let h = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2);
         if !h.is_null() {
             let p = GlobalLock(h) as *mut u16;
-            if !p.is_null() {
+            if p.is_null() {
+                GlobalFree(h);
+            } else {
                 std::ptr::copy_nonoverlapping(wide.as_ptr(), p, wide.len());
                 GlobalUnlock(h);
-                SetClipboardData(CF_UNICODETEXT, h);
+                if SetClipboardData(CF_UNICODETEXT, h).is_null() {
+                    GlobalFree(h);
+                }
             }
         }
         CloseClipboard();

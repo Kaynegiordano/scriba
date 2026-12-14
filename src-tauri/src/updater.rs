@@ -6,14 +6,34 @@
 use serde::Serialize;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 const API: &str = "https://api.github.com/repos/Kaynegiordano/scriba/releases/latest";
 
-/// L'adresse de la dernière publication (SCRIBA_UPDATE_API la remplace : essais hors ligne).
+/// L'adresse de la dernière publication (SCRIBA_UPDATE_API uniquement en dev/tests).
 fn api() -> String {
-    std::env::var("SCRIBA_UPDATE_API").unwrap_or_else(|_| API.to_string())
+    #[cfg(any(test, debug_assertions))]
+    if let Ok(v) = std::env::var("SCRIBA_UPDATE_API") {
+        return v;
+    }
+    API.to_string()
 }
+
+fn is_trusted_download_url(url: &str) -> bool {
+    #[cfg(any(test, debug_assertions))]
+    if std::env::var_os("SCRIBA_UPDATE_API").is_some() {
+        return url.starts_with("https://");
+    }
+    url.starts_with("https://github.com/Kaynegiordano/scriba/")
+        || url.starts_with("https://objects.githubusercontent.com/")
+        || url.starts_with("https://release-assets.githubusercontent.com/")
+}
+
+fn valid_sha256(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Argument de la nouvelle version lancée par l'ancienne : attendre que l'ancienne soit fermée.
@@ -24,10 +44,18 @@ struct Pending {
     tag: String,
     url: String,
     size: u64,
-    sha256: Option<String>,
+    sha256: String,
 }
 
 static PENDING: Mutex<Option<Pending>> = Mutex::new(None);
+static INSTALLING: AtomicBool = AtomicBool::new(false);
+
+struct InstallGuard;
+impl Drop for InstallGuard {
+    fn drop(&mut self) {
+        INSTALLING.store(false, Ordering::SeqCst);
+    }
+}
 
 /// Ce que la barre affiche : « available » (bouton Installer), « uptodate », « error », « downloading ».
 #[derive(Clone, Serialize)]
@@ -58,11 +86,18 @@ pub fn is_newer(candidate: &str, current: &str) -> bool {
     false
 }
 
-/// Une version de développement (dans target\release) ne se met jamais à jour.
+/// Une version de développement (dans target\release ou target\debug) ne se met jamais à jour.
 fn exe_path() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    let dev = exe.components().any(|c| c.as_os_str().eq_ignore_ascii_case("target"));
-    (!dev).then_some(exe)
+    let parent = exe.parent()?;
+    let grandparent = parent.parent();
+    let in_cargo_target = grandparent
+        .and_then(|p| p.file_name())
+        .is_some_and(|n| n.eq_ignore_ascii_case("target"))
+        && parent
+            .file_name()
+            .is_some_and(|n| n.eq_ignore_ascii_case("release") || n.eq_ignore_ascii_case("debug"));
+    (!in_cargo_target).then_some(exe)
 }
 
 /// Cherche une version plus récente. `Err` : pas de réseau, dépôt injoignable…
@@ -79,8 +114,16 @@ pub fn check() -> Result<Status, String> {
         .and_then(|a| a.iter().find(|x| x["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case("scriba.exe"))))
         .ok_or("La publication n'a pas de Scriba.exe")?;
     let url = asset["browser_download_url"].as_str().ok_or("Adresse de téléchargement absente")?.to_string();
+    if !is_trusted_download_url(&url) {
+        return Err("Adresse de téléchargement non reconnue : mise à jour refusée".into());
+    }
     let size = asset["size"].as_u64().unwrap_or(0);
-    let sha256 = asset["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).map(str::to_lowercase);
+    let sha256 = asset["digest"]
+        .as_str()
+        .and_then(|d| d.strip_prefix("sha256:"))
+        .map(str::to_lowercase)
+        .filter(|s| valid_sha256(s))
+        .ok_or("Empreinte SHA-256 absente : mise à jour refusée")?;
     // les notes : les premières lignes seulement
     let notes: String = json["body"].as_str().unwrap_or("").lines().filter(|l| !l.trim().is_empty()).take(6).collect::<Vec<_>>().join("\n");
     *PENDING.lock().unwrap() = Some(Pending { tag: tag.clone(), url, size, sha256 });
@@ -90,6 +133,10 @@ pub fn check() -> Result<Status, String> {
 /// Télécharge la version annoncée par `check`, remplace l'exécutable et prépare le redémarrage.
 /// Renvoie `Ok(())` quand tout est en place : l'appelant doit alors quitter (Scriba se relance seul).
 pub fn install(relaunch: bool) -> Result<(), String> {
+    if INSTALLING.swap(true, Ordering::SeqCst) {
+        return Err("Une installation est déjà en cours".into());
+    }
+    let _guard = InstallGuard;
     let pending = PENDING.lock().unwrap().clone().ok_or("Aucune mise à jour à installer")?;
     let exe = exe_path().ok_or("Version de développement : pas de mise à jour automatique")?;
     let dir = exe.parent().ok_or("Dossier introuvable")?.to_path_buf();
@@ -102,11 +149,9 @@ pub fn install(relaunch: bool) -> Result<(), String> {
         let _ = std::fs::remove_file(&fresh);
         return Err("Le fichier téléchargé est incomplet".into());
     }
-    if let Some(expected) = &pending.sha256 {
-        if sha != *expected {
-            let _ = std::fs::remove_file(&fresh);
-            return Err("L'empreinte du fichier ne correspond pas : mise à jour refusée".into());
-        }
+    if sha != pending.sha256 {
+        let _ = std::fs::remove_file(&fresh);
+        return Err("L'empreinte du fichier ne correspond pas : mise à jour refusée".into());
     }
     // un exécutable en cours d'exécution peut être renommé, pas écrasé
     let _ = std::fs::remove_file(&old);
@@ -118,13 +163,17 @@ pub fn install(relaunch: bool) -> Result<(), String> {
     // KaneOS Setup compare ce fichier à la dernière publication
     let version_file = dir.join("version.txt");
     if version_file.exists() {
-        let _ = std::fs::write(version_file, &pending.tag);
+        let _ = std::fs::write(&version_file, &pending.tag);
     }
     if !relaunch {
         return Ok(());
     }
     // la nouvelle version attend elle-même que celle-ci soit fermée (une seule instance à la fois)
-    let _ = Command::new(&exe).arg(AFTER_UPDATE).spawn();
+    if let Err(e) = Command::new(&exe).arg(AFTER_UPDATE).spawn() {
+        let _ = std::fs::rename(&exe, &fresh);
+        let _ = std::fs::rename(&old, &exe);
+        return Err(format!("Impossible de relancer la nouvelle version ({e})"));
+    }
     Ok(())
 }
 
@@ -176,5 +225,10 @@ mod tests {
         assert!(!is_newer("v1.0.0", "1.0.0"));
         assert!(!is_newer("v0.1.2", "1.0.0"));
         assert!(!is_newer("v1.0", "1.0.0"));
+        assert!(valid_sha256("fd5f210ada29ce988f5b61e72adf2911779675ee607a3a52791a162cd46ea8fe"));
+        assert!(!valid_sha256("abc"));
+        assert!(!valid_sha256("zz5f210ada29ce988f5b61e72adf2911779675ee607a3a52791a162cd46ea8fe"));
+        assert!(is_trusted_download_url("https://github.com/Kaynegiordano/scriba/releases/download/v1.1.0/Scriba.exe"));
+        assert!(!is_trusted_download_url("https://evil.example/Scriba.exe"));
     }
 }

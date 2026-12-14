@@ -45,9 +45,20 @@ impl Custom {
 }
 
 static CUSTOM: OnceLock<Mutex<Custom>> = OnceLock::new();
+static HAS_CUSTOM: AtomicBool = AtomicBool::new(false);
 
 fn custom() -> &'static Mutex<Custom> {
     CUSTOM.get_or_init(|| Mutex::new(Custom::default()))
+}
+
+fn prune_soon(c: &mut Custom) {
+    if c.soon.len() > 64 {
+        c.soon.retain(|_, t| t.elapsed() < FORGET);
+    }
+}
+
+fn update_has_custom(c: &Custom) {
+    HAS_CUSTOM.store(!c.words.is_empty() || !c.ignore.is_empty() || !c.soon.is_empty(), Ordering::Relaxed);
 }
 
 fn dir() -> Option<PathBuf> {
@@ -92,6 +103,7 @@ pub fn load() {
                 c.words.insert(l);
             }
         }
+        update_has_custom(&c);
     }
 }
 
@@ -146,12 +158,32 @@ fn save() {
     }
     if let Some(d) = dir() {
         let _ = std::fs::create_dir_all(&d);
-        let _ = std::fs::write(d.join("settings.txt"), format!("auto={}\naudio={}\npictos={}\nhidden={}\ndoublespace={}\n", mode(), u8::from(audio()), pictos(), u8::from(start_hidden()), u8::from(double_space())));
+        let content = format!(
+            "auto={}\naudio={}\npictos={}\nhidden={}\ndoublespace={}\n",
+            mode(),
+            u8::from(audio()),
+            pictos(),
+            u8::from(start_hidden()),
+            u8::from(double_space())
+        );
+        let target = d.join("settings.txt");
+        let tmp = d.join("settings.txt.tmp");
+        if std::fs::write(&tmp, &content).is_ok() {
+            if std::fs::rename(&tmp, &target).is_err() {
+                let _ = std::fs::write(&target, &content);
+                let _ = std::fs::remove_file(&tmp);
+            }
+        } else {
+            let _ = std::fs::write(&target, &content);
+        }
     }
 }
 
 /// Mot ajouté par l'élève : jamais signalé comme faute.
 pub fn knows(word: &str) -> bool {
+    if !HAS_CUSTOM.load(Ordering::Relaxed) {
+        return false;
+    }
     let w = word.to_lowercase();
     let c = custom().lock().unwrap();
     c.words.contains(&w) || c.fresh(&w)
@@ -159,6 +191,9 @@ pub fn knows(word: &str) -> bool {
 
 /// Correction « faux -> juste » refusée par l'élève.
 pub fn ignored(original: &str, replacement: &str) -> bool {
+    if !HAS_CUSTOM.load(Ordering::Relaxed) {
+        return false;
+    }
     let key = format!("{}>{}", original.to_lowercase(), replacement.to_lowercase());
     let c = custom().lock().unwrap();
     c.ignore.contains(&key) || c.fresh(&key)
@@ -168,13 +203,19 @@ pub fn ignored(original: &str, replacement: &str) -> bool {
 /// (pour toujours) que refusé une deuxième fois, et seulement s'il ne ressemble pas à un mot courant mal tapé
 /// (`learnable`) : un retour arrière est souvent un réflexe (effacer l'espace, reprendre la phrase), pas un « non ».
 pub fn refuse_word(word: &str, learnable: bool) {
-    let w = word.to_lowercase();
+    let w = word.trim().to_lowercase();
+    if w.is_empty() || w.contains(['>', '\n', '\r']) {
+        return;
+    }
     let mut c = custom().lock().unwrap();
+    prune_soon(&mut c);
     c.soon.insert(w.clone(), Instant::now());
     let n = c.refused.entry(w.clone()).or_insert(0);
-    *n += 1;
-    if *n >= 2 && learnable && c.words.insert(w.clone()) {
-        drop(c);
+    *n = n.saturating_add(1);
+    let learned = *n >= 2 && learnable && c.words.insert(w.clone());
+    update_has_custom(&c);
+    drop(c);
+    if learned {
         append(&w);
     }
 }
@@ -183,7 +224,10 @@ pub fn refuse_word(word: &str, learnable: bool) {
 /// une faute dans presque toutes les phrases), seulement pour un moment.
 pub fn refuse_pair(original: &str, replacement: &str) {
     let key = format!("{}>{}", original.to_lowercase(), replacement.to_lowercase());
-    custom().lock().unwrap().soon.insert(key, Instant::now());
+    let mut c = custom().lock().unwrap();
+    prune_soon(&mut c);
+    c.soon.insert(key, Instant::now());
+    update_has_custom(&c);
 }
 
 /// Nettoie, une fois, un dictionnaire écrit par une version d'avant 1.0.10 : chaque retour arrière y
@@ -200,22 +244,36 @@ pub fn tidy(keep: impl Fn(&str) -> bool) {
         return;
     }
     let _ = std::fs::write(d.join("dictionnaire.avant-1.0.10.txt"), &t);
-    let mut c = custom().lock().unwrap();
-    c.ignore.clear();
-    c.words.retain(|w| keep(w));
-    let mut words: Vec<&String> = c.words.iter().collect();
-    words.sort();
+    let snapshot: Vec<String> = {
+        let mut c = custom().lock().unwrap();
+        c.ignore.clear();
+        c.words.iter().cloned().collect()
+    };
+    let mut kept: Vec<String> = snapshot.into_iter().filter(|w| keep(w)).collect();
+    kept.sort();
     let mut out = format!("{HEADER}\n");
-    for w in words {
+    for w in &kept {
         out.push_str(w);
         out.push('\n');
     }
     let _ = std::fs::write(&path, out);
+    let mut c = custom().lock().unwrap();
+    c.words = kept.into_iter().collect();
+    update_has_custom(&c);
 }
 
 pub fn add_word(word: &str) {
-    let w = word.to_lowercase();
-    if custom().lock().unwrap().words.insert(w.clone()) {
+    let w = word.trim().to_lowercase();
+    if w.is_empty() || w.contains(['>', '\n', '\r']) {
+        return;
+    }
+    let inserted = {
+        let mut c = custom().lock().unwrap();
+        let ok = c.words.insert(w.clone());
+        update_has_custom(&c);
+        ok
+    };
+    if inserted {
         append(&w);
     }
 }

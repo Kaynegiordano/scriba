@@ -1,6 +1,7 @@
 //! Remplace le mot en cours dans l'application active (frappes simulées).
 
 use crate::hook::MAGIC;
+use std::sync::OnceLock;
 use std::time::Duration;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
@@ -61,19 +62,27 @@ pub fn copy_selection() {
     ]);
 }
 
+fn gap_duration() -> Duration {
+    static GAP: OnceLock<Duration> = OnceLock::new();
+    *GAP.get_or_init(|| {
+        Duration::from_millis(std::env::var("SCRIBA_GAP_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(GAP_MS))
+    })
+}
+
 /// Efface `erase` caractères puis tape `text`.
 /// Les lettres présentes sur le clavier sont tapées comme de vraies touches
 /// (les applis récentes, Bloc-notes ou Word, mélangent parfois les caractères
 /// Unicode simulés) ; le reste (ê, ï…) passe en Unicode.
 pub fn replace(erase: usize, text: &str) {
     release_modifiers();
-    let (hkl, caps) = unsafe {
+    let hkl = unsafe {
         let tid = GetWindowThreadProcessId(GetForegroundWindow(), std::ptr::null_mut());
-        (GetKeyboardLayout(tid), GetKeyState(VK_CAPITAL as i32) & 1 != 0)
+        GetKeyboardLayout(tid)
     };
+    let caps = crate::hook::caps_on();
     // Une touche à la fois, espacées : envoyées d'un bloc, les applis occupées
     // (Bloc-notes avec correcteur, Word, navigateurs) en perdent une partie.
-    let gap = Duration::from_millis(std::env::var("SCRIBA_GAP_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(GAP_MS));
+    let gap = gap_duration();
     for _ in 0..erase {
         send(&press(VK_BACK, hkl));
         std::thread::sleep(gap);
@@ -88,15 +97,12 @@ pub fn replace(erase: usize, text: &str) {
         if scan != -1 && mods & !1 == 0 {
             let shift = mods & 1 != 0;
             let [shift_down, shift_up] = press(VK_SHIFT, hkl);
-            let mut seq = Vec::with_capacity(4);
+            let [vk_down, vk_up] = press(vk, hkl);
             if shift {
-                seq.push(shift_down);
+                send(&[shift_down, vk_down, vk_up, shift_up]);
+            } else {
+                send(&[vk_down, vk_up]);
             }
-            seq.extend(press(vk, hkl));
-            if shift {
-                seq.push(shift_up);
-            }
-            send(&seq);
         } else {
             for u in units.iter() {
                 send(&[key(0, *u, KEYEVENTF_UNICODE), key(0, *u, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)]);

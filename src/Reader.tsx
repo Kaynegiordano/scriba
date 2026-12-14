@@ -36,29 +36,50 @@ const THEMES: [Prefs["theme"], string, string][] = [
   ["blanc", "Blanc", "#ffffff"],
   ["creme", "Crème", "#fbf6e9"],
   ["gris", "Gris", "#e9ebee"],
-  ["sombre", "Sombre", "#171b23"],
+  ["sombre", "Sombre", "#0e1015"],
 ];
 const PREFS_KEY = "scriba.reader";
+const VALID_THEMES = new Set<Prefs["theme"]>(["blanc", "creme", "gris", "sombre"]);
+
+const clampNum = (v: unknown, min: number, max: number, fallback: number) =>
+  typeof v === "number" && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback;
 
 function loadPrefs(): Prefs {
   try {
-    return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}") };
+    const raw = JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}") as Partial<Prefs> | null;
+    if (!raw || typeof raw !== "object") return DEFAULTS;
+    return {
+      size: clampNum(raw.size, 16, 48, DEFAULTS.size),
+      font: typeof raw.font === "string" && FONTS.includes(raw.font) ? raw.font : DEFAULTS.font,
+      letter: clampNum(raw.letter, 0, 0.3, DEFAULTS.letter),
+      word: clampNum(raw.word, 0, 0.8, DEFAULTS.word),
+      line: clampNum(raw.line, 1.3, 2.8, DEFAULTS.line),
+      syllables: typeof raw.syllables === "boolean" ? raw.syllables : DEFAULTS.syllables,
+      ruler: typeof raw.ruler === "boolean" ? raw.ruler : DEFAULTS.ruler,
+      theme: typeof raw.theme === "string" && VALID_THEMES.has(raw.theme as Prefs["theme"]) ? (raw.theme as Prefs["theme"]) : DEFAULTS.theme,
+      rate: clampNum(raw.rate, 0.6, 1.4, DEFAULTS.rate),
+    };
   } catch {
     return DEFAULTS;
   }
 }
 
-/** Morceaux de lecture : une phrase (ou un paragraphe) à la fois, pour une voix fluide. */
+/** Morceaux de lecture : une phrase (ou un paragraphe) à la fois, sans blocs purement vides. */
 function chunks(pieces: Piece[]): { from: number; to: number }[] {
   const out: { from: number; to: number }[] = [];
   let from = 0;
+  const push = (a: number, b: number) => {
+    if (a < b && pieces.slice(a, b).some((p) => p.text.trim().length > 0)) {
+      out.push({ from: a, to: b });
+    }
+  };
   pieces.forEach((p, i) => {
     if (!p.syll.length && /[.!?;:\n]/.test(p.text)) {
-      out.push({ from, to: i + 1 });
+      push(from, i + 1);
       from = i + 1;
     }
   });
-  if (from < pieces.length) out.push({ from, to: pieces.length });
+  push(from, pieces.length);
   return out;
 }
 
@@ -73,40 +94,67 @@ export default function Reader() {
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [voice, setVoice] = useState(savedVoice());
   const [rulerY, setRulerY] = useState<number | null>(null);
+  const [maximized, setMaximized] = useState(false);
   const page = useRef<HTMLDivElement>(null);
   const stopRef = useRef(false);
-  const win = getCurrentWindow();
+  const syllSeq = useRef(0);
+  const rateRef = useRef(prefs.rate);
+  const voiceRef = useRef(voice);
+  rateRef.current = prefs.rate;
+  voiceRef.current = voice;
+  const win = useMemo(() => getCurrentWindow(), []);
   const latest = useRef({ playing, editing, play: (_?: number) => {}, stop: () => {} });
 
   // texte reçu de Scriba (sélection ou phrase en cours)
   useEffect(() => {
-    invoke<string>("reading_text").then(setText);
+    invoke<string>("reading_text").then(setText).catch(() => {});
+    win.isMaximized().then(setMaximized).catch(() => {});
+    const offResize = win.onResized(() => {
+      win.isMaximized().then(setMaximized).catch(() => {});
+    });
     const off = listen<string>("reader-text", (e) => {
-      stop();
+      latest.current.stop();
       setEditing(false);
       setText(e.payload);
     });
     const offVoices = onVoices(setVoices);
     const keys = (e: KeyboardEvent) => {
       const l = latest.current;
-      if (e.key === "Escape") win.close();
-      if (e.key === " " && !l.editing && (e.target as HTMLElement).tagName !== "TEXTAREA") {
+      if (e.key === "Escape") win.close().catch(() => {});
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (e.key === " " && !l.editing && tag !== "TEXTAREA" && tag !== "INPUT" && tag !== "SELECT" && tag !== "BUTTON") {
         e.preventDefault();
         l.playing ? l.stop() : l.play();
       }
     };
     window.addEventListener("keydown", keys);
     return () => {
-      off.then((f) => f());
+      off.then((f) => f()).catch(() => {});
+      offResize.then((f) => f()).catch(() => {});
       offVoices();
       window.removeEventListener("keydown", keys);
       stopSpeaking();
     };
-  }, []);
+  }, [win]);
 
   useEffect(() => {
-    invoke<Piece[]>("syllabify", { text }).then(setPieces);
-  }, [text]);
+    const seq = ++syllSeq.current;
+    const delay = editing ? 180 : 0;
+    const timer = setTimeout(() => {
+      invoke<Piece[]>("syllabify", { text })
+        .then((res) => {
+          if (seq === syllSeq.current) setPieces(res);
+        })
+        .catch(() => {});
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [text, editing]);
+
+  useEffect(() => {
+    if (current < 0 || !page.current) return;
+    const el = page.current.querySelector<HTMLElement>(".word.speaking");
+    el?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [current]);
 
   useEffect(() => {
     try {
@@ -142,10 +190,15 @@ export default function Reader() {
       }
       const from = Math.max(parts[k].from, startAt);
       const slice = pieces.slice(from, parts[k].to);
+      const chunkText = slice.map((p) => p.text).join("");
+      if (!chunkText.trim()) {
+        next(k + 1);
+        return;
+      }
       const base = offsets[from] ?? 0;
-      speak(slice.map((p) => p.text).join(""), {
-        rate: prefs.rate,
-        voice,
+      speak(chunkText, {
+        rate: rateRef.current,
+        voice: voiceRef.current,
         onWord: (ci) => {
           const pos = base + ci;
           let idx = from;
@@ -170,7 +223,11 @@ export default function Reader() {
   async function paste() {
     stop();
     setEditing(false);
-    setText(await invoke<string>("clipboard_text"));
+    try {
+      setText(await invoke<string>("clipboard_text"));
+    } catch {
+      /* presse-papiers inaccessible */
+    }
   }
 
   const style = {
@@ -204,10 +261,10 @@ export default function Reader() {
             <input type="range" min={0.6} max={1.4} step={0.05} value={prefs.rate} onChange={(e) => set("rate", +e.target.value)} />
             <span className="val-badge">{prefs.rate.toFixed(2)}×</span>
           </label>
-          <button onClick={() => setPanel((p) => !p)} className={panel ? "on" : ""} title="Taille, police, espacement…">
+          <button onClick={() => setPanel((p) => !p)} className={panel ? "on" : ""} aria-expanded={panel} aria-label="Options d'affichage" title="Taille, police, espacement…">
             Aa
           </button>
-          <button onClick={() => { stop(); setEditing((x) => !x); }} className={editing ? "on" : ""} title="Modifier le texte">
+          <button onClick={() => { stop(); setEditing((x) => !x); }} className={editing ? "on" : ""} aria-pressed={editing} title="Modifier le texte">
             Modifier
           </button>
           <button onClick={paste} title="Lire le texte copié">
@@ -215,14 +272,18 @@ export default function Reader() {
           </button>
         </div>
         <div className="win-buttons">
-          <button onClick={() => win.minimize()} title="Réduire">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M5 12h14" /></svg>
+          <button onClick={() => win.minimize().catch(() => {})} aria-label="Réduire" title="Réduire">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M5 12h14" /></svg>
           </button>
-          <button onClick={() => win.toggleMaximize()} title="Agrandir">
-            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2"><rect x="4" y="4" width="16" height="16" rx="2" /></svg>
+          <button onClick={() => win.toggleMaximize().catch(() => {})} aria-label={maximized ? "Restaurer" : "Agrandir"} title={maximized ? "Restaurer" : "Agrandir"}>
+            {maximized ? (
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><rect x="4" y="7" width="13" height="13" rx="2" /><path d="M8 7V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2" /></svg>
+            ) : (
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2" /></svg>
+            )}
           </button>
-          <button className="close" onClick={() => win.close()} title="Fermer (Échap)">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M6 6l12 12M18 6 6 18" /></svg>
+          <button className="close" onClick={() => win.close().catch(() => {})} aria-label="Fermer" title="Fermer (Échap)">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
           </button>
         </div>
       </header>
@@ -339,8 +400,17 @@ export default function Reader() {
               p.syll.length ? (
                 <span
                   key={i}
+                  role="button"
+                  tabIndex={0}
                   className={"word" + (i === current ? " speaking" : "")}
                   onClick={() => (playing ? (stop(), play(i)) : speak(p.text, { rate: prefs.rate, voice }))}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      playing ? (stop(), play(i)) : speak(p.text, { rate: prefs.rate, voice });
+                    }
+                  }}
                   title="Clique pour écouter ce mot"
                 >
                   {prefs.syllables && p.syll.length > 1

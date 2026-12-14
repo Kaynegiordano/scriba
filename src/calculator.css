@@ -1,19 +1,7 @@
-/* OpenDyslexic — Abbie Gonzalez, SIL Open Font License 1.1 (fonts/OFL.txt) */
-@font-face {
-  font-family: "OpenDyslexic";
-  src: url("./fonts/OpenDyslexic-Regular.woff2") format("woff2");
-  font-weight: 400;
-}
-
-@font-face {
-  font-family: "OpenDyslexic";
-  src: url("./fonts/OpenDyslexic-Bold.woff2") format("woff2");
-  font-weight: 700;
-}
-
 html.calc-page,
 html.calc-page body,
 html.calc-page #root {
+  color-scheme: light;
   background: #fbf6e9;
   user-select: none;
   overflow: hidden;
@@ -22,6 +10,7 @@ html.calc-page #root {
 html.calc-page:has(.theme-sombre),
 html.calc-page:has(.theme-sombre) body,
 html.calc-page:has(.theme-sombre) #root {
+  color-scheme: dark;
   background: #0e1015;
 }
 
@@ -29,17 +18,17 @@ html.calc-page:has(.theme-sombre) #root {
   --paper: #fbf6e9;
   --screen-bg: rgba(0, 0, 0, 0.03);
   --ink: #26221a;
-  --soft: #8a8170;
+  --soft: #5d5649;
   --line: rgba(0, 0, 0, 0.1);
   --bar: rgba(0, 0, 0, 0.04);
   --key: #ffffff;
   --key-fn: #f3ecda;
   --key-hover: #efe7d2;
   --digit: #1f5fbf;
-  --op: #c0392b;
-  --paren: #786f5e;
-  --accent: #2f6fdb;
-  --clear: #c0392b;
+  --op: #b83227;
+  --paren: #5d5649;
+  --accent: #2563eb;
+  --clear: #b83227;
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -51,13 +40,15 @@ html.calc-page:has(.theme-sombre) #root {
 
 .calc.font-std {
   font-family: "Outfit", Verdana, "Segoe UI", sans-serif;
+  font-variant-numeric: tabular-nums;
 }
 
 .calc.theme-sombre {
+  color-scheme: dark;
   --paper: #0e1015;
   --screen-bg: #13161d;
   --ink: #e8ecf4;
-  --soft: #8490a6;
+  --soft: #96a2b8;
   --line: #252b36;
   --bar: #13161d;
   --key: #1d222c;
@@ -128,7 +119,8 @@ html.calc-page:has(.theme-sombre) #root {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  min-height: 186px;
+  min-height: 170px;
+  max-height: 46%;
   justify-content: flex-end;
 }
 
@@ -216,11 +208,17 @@ html.calc-page:has(.theme-sombre) #root {
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  min-height: 2.6em;
+  min-height: 2.4em;
   font-size: 13px;
   color: var(--soft);
   text-align: right;
-  line-height: 1.5;
+  line-height: 1.45;
+}
+
+.calc .words-text {
+  max-height: 4.4em;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
 }
 
 .calc .speak,

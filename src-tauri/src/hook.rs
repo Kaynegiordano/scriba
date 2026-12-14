@@ -101,6 +101,7 @@ static STATE: Mutex<State> = Mutex::new(State {
 static BUSY: AtomicBool = AtomicBool::new(false);
 /// Une correction attend d'être faite : même les frappes rejouées attendent.
 static HOLD: AtomicBool = AtomicBool::new(false);
+static DRAINING: AtomicBool = AtomicBool::new(false);
 static BUSY_SINCE: AtomicU64 = AtomicU64::new(0);
 static QUEUE: Mutex<Vec<Ev>> = Mutex::new(Vec::new());
 static REPLAY_SEEN: AtomicU64 = AtomicU64::new(0);
@@ -110,7 +111,7 @@ pub static LEARNABLE: AtomicBool = AtomicBool::new(false);
 /// Applications d'écriture : jamais mises en veille, même en plein écran.
 const WRITING_APPS: &[&str] = &[
     "winword.exe", "notepad.exe", "wordpad.exe", "msedge.exe", "chrome.exe", "brave.exe", "firefox.exe",
-    "opera.exe", "powerpnt.exe", "excel.exe", "onenote.exe", "outlook.exe", "olk.exe", "soffice.bin",
+    "opera.exe", "kanebrowser.exe", "powerpnt.exe", "excel.exe", "onenote.exe", "outlook.exe", "olk.exe", "soffice.bin",
     "swriter.exe", "soffice.exe", "teams.exe", "ms-teams.exe", "discord.exe", "whatsapp.exe", "telegram.exe",
     "slack.exe", "thunderbird.exe", "claude.exe", "obsidian.exe", "notion.exe", "signal.exe", "zoom.exe",
     "vivaldi.exe", "chatgpt.exe", "joplin.exe", "typora.exe",
@@ -225,20 +226,32 @@ fn real_caps() -> Option<bool> {
 
 /// Recale régulièrement Scriba sur l'état réel de Verr. Maj (rien n'est fait pendant une correction).
 fn watch_caps() {
-    std::thread::spawn(|| loop {
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        // seulement pendant que l'élève écrit (rien pendant un jeu, une vidéo, ou PC au repos)
-        let typing = now_ms().saturating_sub(LAST_KEY.load(Ordering::Relaxed)) < 5000;
-        if !typing || BUSY.load(Ordering::Relaxed) || CAPS_HELD.load(Ordering::Relaxed) {
-            continue;
+    std::thread::spawn(|| {
+        // AttachThreadInput exige que le fil appelant possède une file de messages Win32
+        unsafe {
+            let mut msg: MSG = std::mem::zeroed();
+            PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_NOREMOVE);
         }
-        if let Some(on) = real_caps() {
-            let mut st = STATE.lock().unwrap();
-            if st.caps != on {
-                st.caps = on;
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            // seulement pendant que l'élève écrit (rien pendant un jeu, une vidéo, ou PC au repos)
+            let typing = now_ms().saturating_sub(LAST_KEY.load(Ordering::Relaxed)) < 5000;
+            if !typing || BUSY.load(Ordering::Relaxed) || CAPS_HELD.load(Ordering::Relaxed) {
+                continue;
+            }
+            if let Some(on) = real_caps() {
+                let mut st = STATE.lock().unwrap();
+                if st.caps != on {
+                    st.caps = on;
+                }
             }
         }
     });
+}
+
+/// État suivi de Verr. Maj (utilisé aussi par `inject::replace`, dont le fil n'a pas de file de messages).
+pub fn caps_on() -> bool {
+    STATE.lock().unwrap().caps
 }
 
 fn send(m: Msg) {
@@ -301,6 +314,9 @@ fn auto_candidate(st: &State, fg: isize, term: char) -> Option<AutoFix> {
     let mut text = String::new();
     let mut pos = start;
     for c in &fixes {
+        if c.start < pos || c.end > sentence.len() {
+            return None;
+        }
         text.extend(&sentence[pos..c.start]);
         text.push_str(&c.replacement);
         pos = c.end;
@@ -334,7 +350,18 @@ pub fn finish_hold() {
 }
 
 fn drain() {
+    if DRAINING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    struct DrainGuard;
+    impl Drop for DrainGuard {
+        fn drop(&mut self) {
+            DRAINING.store(false, Ordering::SeqCst);
+        }
+    }
+    let _guard = DrainGuard;
     loop {
+        BUSY_SINCE.store(now_ms(), Ordering::SeqCst);
         let mut batch = std::mem::take(&mut *QUEUE.lock().unwrap());
         if batch.is_empty() {
             BUSY.store(false, Ordering::SeqCst);
@@ -350,6 +377,7 @@ fn drain() {
             if HOLD.load(Ordering::SeqCst) {
                 break; // une nouvelle correction a démarré : le reste attend son tour
             }
+            BUSY_SINCE.store(now_ms(), Ordering::SeqCst);
             replay_one(ev);
             done += 1;
         }
@@ -446,7 +474,7 @@ pub fn start(tx: Sender<Msg>) {
         let hook_keys = || SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_proc), module, 0);
         let hook_mouse = || SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), module, 0);
         // prévenu à chaque changement de fenêtre active (aucune surveillance en boucle)
-        windows_sys::Win32::UI::Accessibility::SetWinEventHook(
+        let ev_hook = windows_sys::Win32::UI::Accessibility::SetWinEventHook(
             EVENT_SYSTEM_FOREGROUND,
             EVENT_SYSTEM_FOREGROUND,
             std::ptr::null_mut(),
@@ -463,6 +491,15 @@ pub fn start(tx: Sender<Msg>) {
             MsgWaitForMultipleObjects(0, std::ptr::null(), 0, 5000, QS_ALLINPUT);
             while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
                 if msg.message == WM_QUIT {
+                    if !kb.is_null() {
+                        UnhookWindowsHookEx(kb);
+                    }
+                    if !mouse.is_null() {
+                        UnhookWindowsHookEx(mouse);
+                    }
+                    if !ev_hook.is_null() {
+                        windows_sys::Win32::UI::Accessibility::UnhookWinEvent(ev_hook);
+                    }
                     return;
                 }
                 TranslateMessage(&msg);
@@ -476,18 +513,21 @@ pub fn start(tx: Sender<Msg>) {
                 mouse = hook_mouse();
             }
             // Windows retire sans prévenir un branchement clavier jugé trop lent (ou après une veille) :
-            // on le remet régulièrement. Le nouveau est posé avant de retirer l'ancien : aucune touche
-            // ne passe entre les deux (une touche manquée fausse la phrase que Scriba retape).
+            // on le remet régulièrement. On ne retire l'ancien que si le nouveau a bien été posé.
             if last.elapsed() >= std::time::Duration::from_secs(15) && !BUSY.load(Ordering::Relaxed) && !HOLD.load(Ordering::Relaxed) {
-                let old = kb;
-                kb = hook_keys();
-                if !old.is_null() {
-                    UnhookWindowsHookEx(old);
+                let new_kb = hook_keys();
+                if !new_kb.is_null() {
+                    if !kb.is_null() {
+                        UnhookWindowsHookEx(kb);
+                    }
+                    kb = new_kb;
                 }
                 if !mouse.is_null() {
-                    let old = mouse;
-                    mouse = hook_mouse();
-                    UnhookWindowsHookEx(old);
+                    let new_mouse = hook_mouse();
+                    if !new_mouse.is_null() {
+                        UnhookWindowsHookEx(mouse);
+                        mouse = new_mouse;
+                    }
                 }
                 // un jeu passe parfois en plein écran après être devenu la fenêtre active
                 let fg = GetForegroundWindow();
@@ -529,8 +569,9 @@ unsafe extern "system" fn keyboard_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LR
                 QUEUE.lock().unwrap().push(Ev { vk: k.vkCode as u16, flags: k.flags, up });
                 if replayed {
                     REPLAY_SEEN.fetch_add(1, Ordering::SeqCst);
-                } else if now_ms() > BUSY_SINCE.load(Ordering::SeqCst) + 1500 {
-                    // sécurité : le clavier ne reste jamais bloqué
+                } else if now_ms() > BUSY_SINCE.load(Ordering::SeqCst) + 2500 && !DRAINING.load(Ordering::SeqCst) {
+                    // sécurité : le clavier ne reste jamais bloqué (un seul fil drain() à la fois)
+                    BUSY_SINCE.store(now_ms(), Ordering::SeqCst);
                     HOLD.store(false, Ordering::SeqCst);
                     std::thread::spawn(drain);
                 }
@@ -626,6 +667,14 @@ unsafe fn on_key_down(k: &KBDLLHOOKSTRUCT) -> bool {
     if st.paused {
         return false;
     }
+    // Champ mot de passe Win32 (ES_PASSWORD) : ne rien enregistrer ni envoyer à Grammalecte/WebView
+    if focus_is_password(fg) {
+        if !st.sentence.is_empty() {
+            clear(&mut st);
+            publish(&st);
+        }
+        return false;
+    }
 
     let visible = VISIBLE.load(Ordering::Relaxed);
     let no_mods = !ctrl && !alt && !shift;
@@ -679,6 +728,9 @@ unsafe fn on_key_down(k: &KBDLLHOOKSTRUCT) -> bool {
     }
 
     let ch = if vk == VK_PACKET {
+        if (0xD800..=0xDFFF).contains(&k.scanCode) {
+            return false; // demi-paire UTF-16 (émoji) : ne pas effacer la phrase en cours
+        }
         char::from_u32(k.scanCode)
     } else {
         let mut ks = [0u8; 256];
@@ -753,6 +805,7 @@ unsafe fn on_key_down(k: &KBDLLHOOKSTRUCT) -> bool {
         }
         // ponctuation collée au mot choisi : on retire l'espace ajoutée par Scriba
         Some(c @ (',' | '.' | ')')) if auto_space && st.sentence.last() == Some(&' ') => {
+            begin_hold();
             send(Msg::Punct(c));
             return true;
         }
